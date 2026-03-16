@@ -1,6 +1,15 @@
+import { 
+  MessageCircle, Volume2, CheckCircle, XCircle, OctagonAlert, 
+  Play, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Bell, 
+  AlertTriangle, Phone, HandMetal, Eye, Ear, Camera, 
+  CameraOff, SwitchCamera, Scan, BookOpen, Navigation,
+  Mic, MicOff, Download, Trash2, History, X, Circle,
+  FileText, Volume, Sparkles, Zap, Radio, Pause, StopCircle
+} from 'lucide-react'
 import { useState, useRef, useEffect } from 'react'
 import { describeScene, readText, assessNavigation, askFollowUp } from './services/gemini'
 import { compressImage } from './utils/imageCompression'
+import soundClassifier from './services/soundClassifier'
 
 function App() {
   const [mode, setMode] = useState('visual')
@@ -8,6 +17,7 @@ function App() {
   const [response, setResponse] = useState('')
   const [loading, setLoading] = useState(false)
   const [cameraActive, setCameraActive] = useState(false)
+  const [facingMode, setFacingMode] = useState('user')
   const [continuousMode, setContinuousMode] = useState(false)
   const [followUpMode, setFollowUpMode] = useState(false)
   const [followUpQuestion, setFollowUpQuestion] = useState('')
@@ -16,6 +26,7 @@ function App() {
   const [conversationHistory, setConversationHistory] = useState([])
   const [showHistoryModal, setShowHistoryModal] = useState(false)
   const [micPermissionGranted, setMicPermissionGranted] = useState(false)
+  const [isSpeaking, setIsSpeaking] = useState(false)
   
   // Hearing mode states - Live Captions
   const [captioningActive, setCaptioningActive] = useState(false)
@@ -28,6 +39,7 @@ function App() {
   const [flashAlert, setFlashAlert] = useState(false)
   const [hearingMode, setHearingMode] = useState('captions')
   const [currentVolume, setCurrentVolume] = useState(0)
+  const [aiClassifierReady, setAiClassifierReady] = useState(false)
   
   const videoRef = useRef(null)
   const canvasRef = useRef(null)
@@ -41,10 +53,6 @@ function App() {
   const shouldStopSpeechRef = useRef(false)
   const captionsEndRef = useRef(null)
   const soundsEndRef = useRef(null)
-  const audioContextRef = useRef(null)
-  const analyserRef = useRef(null)
-  const animationFrameRef = useRef(null)
-  const lastSoundTimeRef = useRef(0)
 
   useEffect(() => {
     if (captionsEndRef.current) {
@@ -64,7 +72,7 @@ function App() {
   }, [lastImageData, conversationHistory])
 
   useEffect(() => {
-    const saved = localStorage.getItem('accessibridge_conversation')
+    const saved = localStorage.getItem('navya_conversation')
     if (saved) {
       try {
         const parsed = JSON.parse(saved)
@@ -77,9 +85,42 @@ function App() {
 
   useEffect(() => {
     if (conversationHistory.length > 0) {
-      localStorage.setItem('accessibridge_conversation', JSON.stringify(conversationHistory))
+      localStorage.setItem('navya_conversation', JSON.stringify(conversationHistory))
     }
   }, [conversationHistory])
+
+  useEffect(() => {
+    const initClassifier = async () => {
+      const ready = await soundClassifier.initialize()
+      setAiClassifierReady(ready)
+      if (ready) {
+        console.log('AI Sound Classifier initialized')
+      }
+    }
+    initClassifier()
+
+    return () => {
+      soundClassifier.stop()
+    }
+  }, [])
+
+  const stopEverything = () => {
+    console.log('STOP - Stopping all activity')
+    shouldStopSpeechRef.current = true
+    speechSynthesis.cancel()
+    speechQueueRef.current = []
+    setLoading(false)
+    setFollowUpMode(false)
+    setIsListening(false)
+    setIsSpeaking(false)
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop()
+      } catch (e) {
+        console.log('Recognition already stopped')
+      }
+    }
+  }
 
   const addToConversation = (role, content) => {
     setConversationHistory(prev => [...prev, { role, content, timestamp: Date.now() }])
@@ -87,7 +128,7 @@ function App() {
 
   const clearConversation = () => {
     setConversationHistory([])
-    localStorage.removeItem('accessibridge_conversation')
+    localStorage.removeItem('navya_conversation')
     speakWithQueue("Conversation memory cleared.")
   }
 
@@ -118,20 +159,24 @@ function App() {
     URL.revokeObjectURL(url)
   }
 
-  const addSoundEvent = (soundType, urgency, description, volume) => {
+  const addSoundEvent = (classification) => {
     const timestamp = new Date().toLocaleTimeString()
     const event = {
       id: Date.now(),
-      soundType,
-      urgency,
-      description,
-      volume,
+      soundType: classification.type,
+      urgency: classification.urgency,
+      description: classification.description,
+      volume: classification.volume,
+      confidence: classification.confidence,
+      icon: classification.icon,
       timestamp
     }
     
     setSoundEvents(prev => [event, ...prev])
-    triggerFlashAlert(urgency)
-    triggerHapticFeedback(urgency)
+    triggerFlashAlert(classification.urgency)
+    triggerHapticFeedback(classification.urgency)
+    
+    setCurrentVolume(classification.volume)
   }
 
   const triggerFlashAlert = (urgency) => {
@@ -157,7 +202,7 @@ function App() {
 
   const exportSoundLog = () => {
     const log = soundEvents.map(e => 
-      `[${e.timestamp}] ${e.soundType.toUpperCase()} (${e.urgency}) - ${e.description} - Volume: ${e.volume}%`
+      `[${e.timestamp}] ${e.soundType.toUpperCase()} (${e.urgency}) - ${e.description} - Volume: ${e.volume}% - Confidence: ${e.confidence}%`
     ).join('\n')
     const blob = new Blob([log], { type: 'text/plain' })
     const url = URL.createObjectURL(blob)
@@ -168,9 +213,8 @@ function App() {
     URL.revokeObjectURL(url)
   }
 
-  // Volume-based sound detection - FIXED
   const startSoundDetection = async () => {
-    console.log('🎬 Starting sound detection')
+    console.log('Starting AI sound detection')
     
     if (!micPermissionGranted) {
       const granted = await requestMicrophonePermission()
@@ -180,106 +224,32 @@ function App() {
       }
     }
 
+    if (!aiClassifierReady) {
+      alert('AI Sound Classifier is still initializing. Please wait a moment and try again.')
+      return
+    }
+
     try {
-      console.log('🎤 Requesting microphone access...')
-      const stream = await navigator.mediaDevices.getUserMedia({ 
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false
-        }
+      const started = await soundClassifier.startListening((classification) => {
+        console.log('Sound classified:', classification)
+        addSoundEvent(classification)
       })
-      console.log('✅ Microphone access granted')
-      
-      audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)()
-      analyserRef.current = audioContextRef.current.createAnalyser()
-      const source = audioContextRef.current.createMediaStreamSource(stream)
-      source.connect(analyserRef.current)
-      
-      analyserRef.current.fftSize = 2048
-      analyserRef.current.smoothingTimeConstant = 0.3
-      const bufferLength = analyserRef.current.frequencyBinCount
-      const dataArray = new Uint8Array(bufferLength)
-      
-      console.log('✅ Audio analyzer created, buffer length:', bufferLength)
-      
-      setSoundDetectionActive(true)
-      lastSoundTimeRef.current = 0
-      
-      const detectVolume = () => {
-        analyserRef.current.getByteFrequencyData(dataArray)
-        
-        // Calculate average volume
-        let sum = 0
-        for (let i = 0; i < bufferLength; i++) {
-          sum += dataArray[i]
-        }
-        const average = sum / bufferLength
-        const volumePercent = Math.round((average / 255) * 100)
-        
-        setCurrentVolume(volumePercent)
-        
-        // Log every 30 frames for debugging
-        if (Math.random() < 0.033) {
-          console.log('📊 Current volume:', volumePercent + '%', 'Raw average:', average)
-        }
-        
-        const now = Date.now()
-        const timeSinceLastSound = now - lastSoundTimeRef.current
-        
-        // Detect loud sounds (threshold: 20% - lowered for testing)
-        if (volumePercent > 20 && timeSinceLastSound > 2000) {
-          console.log('🔊 SOUND DETECTED! Volume:', volumePercent + '%')
-          lastSoundTimeRef.current = now
-          
-          let soundType = 'unknown'
-          let urgency = 'info'
-          let description = `Loud sound detected (${volumePercent}% volume)`
-          
-          // Classify by volume intensity
-          if (volumePercent > 60) {
-            soundType = 'alarm'
-            urgency = 'urgent'
-            description = `Very loud sound - ${volumePercent}% volume (possible alarm/horn)`
-          } else if (volumePercent > 40) {
-            soundType = 'attention'
-            urgency = 'attention'
-            description = `Loud sound - ${volumePercent}% volume (possible doorbell/phone)`
-          } else {
-            soundType = 'conversation'
-            urgency = 'info'
-            description = `Moderate sound - ${volumePercent}% volume (possible conversation)`
-          }
-          
-          addSoundEvent(soundType, urgency, description, volumePercent)
-        }
-        
-        // Continue loop
-        animationFrameRef.current = requestAnimationFrame(detectVolume)
+
+      if (started) {
+        setSoundDetectionActive(true)
+        console.log('AI Sound detection active')
       }
-      
-      console.log('🚀 Starting detection loop')
-      detectVolume()
-      
     } catch (error) {
-      console.error('❌ Sound detection error:', error)
+      console.error('Sound detection error:', error)
       alert('Could not start sound detection. Error: ' + error.message)
     }
   }
 
   const stopSoundDetection = () => {
-    if (animationFrameRef.current) {
-      cancelAnimationFrame(animationFrameRef.current)
-      animationFrameRef.current = null
-    }
-    
-    if (audioContextRef.current) {
-      audioContextRef.current.close()
-      audioContextRef.current = null
-    }
-    
+    soundClassifier.stop()
     setSoundDetectionActive(false)
     setCurrentVolume(0)
+    console.log('Sound detection stopped')
   }
 
   const getUrgencyColor = (urgency) => {
@@ -291,13 +261,26 @@ function App() {
     }
   }
 
-  const getSoundIcon = (soundType) => {
-    switch (soundType) {
-      case 'alarm': return '🚨'
-      case 'attention': return '🔔'
-      case 'conversation': return '💬'
-      default: return '🔊'
+  const renderSoundIcon = (iconName) => {
+    const iconMap = {
+      MessageCircle,
+      Volume2,
+      CheckCircle,
+      XCircle,
+      OctagonAlert,
+      Play,
+      ArrowUp,
+      ArrowDown,
+      ArrowLeft,
+      ArrowRight,
+      Bell,
+      AlertTriangle,
+      Phone,
+      HandMetal
     }
+
+    const IconComponent = iconMap[iconName] || Volume2
+    return <IconComponent className="w-8 h-8" strokeWidth={2} />
   }
 
   const stripMarkdown = (text) => {
@@ -316,7 +299,7 @@ function App() {
   }
 
   const isStopCommand = (text) => {
-    const stopWords = ['done', 'stop', 'exit', 'no more questions', 'finish', 'end', 'quit', 'cancel', 'that\'s all', 'nothing else', 'pause', 'be quiet', 'shut up', 'silence']
+    const stopWords = ['done', 'stop', 'exit', 'no more questions', 'finish', 'end', 'quit', 'cancel', "that's all", 'nothing else', 'pause', 'be quiet', 'shut up', 'silence']
     const lowerText = text.toLowerCase().trim()
     return stopWords.some(word => lowerText.includes(word))
   }
@@ -398,12 +381,7 @@ function App() {
     if (!question.trim() || !lastImageDataRef.current || loading) return
     
     if (isStopCommand(question)) {
-      setIsListening(false)
-      setFollowUpMode(false)
-      setFollowUpQuestion('')
-      shouldStopSpeechRef.current = true
-      speechSynthesis.cancel()
-      speechQueueRef.current = []
+      stopEverything()
       speakWithQueue("Okay, I've stopped. Start a new analysis when you're ready.")
       return
     }
@@ -460,19 +438,14 @@ function App() {
         const transcript = result[0].transcript.trim()
         
         if (isStopCommand(transcript)) {
+          console.log('STOP command detected:', transcript)
           setFollowUpQuestion(transcript)
-          setIsListening(false)
-          shouldStopSpeechRef.current = true
-          speechSynthesis.cancel()
-          speechQueueRef.current = []
-          if (recognitionRef.current) {
-            recognitionRef.current.stop()
-          }
-          setTimeout(() => submitFollowUp(transcript), 100)
+          stopEverything()
+          speakWithQueue("Stopping.")
           return
         }
         
-        if (result.isFinal) {
+        if (result.isFinal && followUpMode) {
           setFollowUpQuestion(transcript)
           setIsListening(false)
           if (recognitionRef.current) {
@@ -487,7 +460,7 @@ function App() {
         setIsListening(false)
         
         if (event.error === 'no-speech') {
-          setFollowUpMode(false)
+          // Don't stop follow-up mode on no-speech
         } else if (event.error === 'network') {
           speakWithQueue("Network error.")
           setFollowUpMode(false)
@@ -501,12 +474,12 @@ function App() {
         setIsListening(false)
       }
     }
-  }, [])
+  }, [followUpMode])
 
   const startCamera = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ 
-        video: { facingMode: 'user' },
+        video: { facingMode: facingMode },
         audio: false
       })
       
@@ -524,19 +497,24 @@ function App() {
     }
   }
 
+  const switchCamera = () => {
+    if (videoRef.current && videoRef.current.srcObject) {
+      const tracks = videoRef.current.srcObject.getTracks()
+      tracks.forEach(track => track.stop())
+    }
+    
+    setFacingMode(prev => prev === 'user' ? 'environment' : 'user')
+    
+    setTimeout(() => startCamera(), 100)
+  }
+
   const stopCamera = () => {
     if (videoRef.current && videoRef.current.srcObject) {
       const tracks = videoRef.current.srcObject.getTracks()
       tracks.forEach(track => track.stop())
       setCameraActive(false)
       setContinuousMode(false)
-      setFollowUpMode(false)
-      shouldStopSpeechRef.current = true
-      speechSynthesis.cancel()
-      speechQueueRef.current = []
-      if (recognitionRef.current && isListening) {
-        recognitionRef.current.stop()
-      }
+      stopEverything()
     }
   }
 
@@ -576,11 +554,13 @@ function App() {
   const processNextSpeech = () => {
     if (shouldStopSpeechRef.current || speechQueueRef.current.length === 0) {
       isSpeakingRef.current = false
+      setIsSpeaking(false)
       shouldStopSpeechRef.current = false
       return
     }
 
     isSpeakingRef.current = true
+    setIsSpeaking(true)
     const { text, onComplete } = speechQueueRef.current.shift()
 
     const utterance = new SpeechSynthesisUtterance(text)
@@ -635,6 +615,11 @@ function App() {
     setLoading(true)
     setResponse('Analyzing scene...')
     
+    // Start listening for "stop" command immediately
+    if (micPermissionGranted) {
+      startAutoListening()
+    }
+    
     try {
       const imageData = await captureFrame()
       if (!imageData) {
@@ -654,9 +639,9 @@ function App() {
       shouldStopSpeechRef.current = false
       speakWithQueue(stripMarkdown(result), () => {
         if (!shouldStopSpeechRef.current) {
-          speakWithQueue("You can ask a question now, or say 'stop' to finish.", () => {
+          speakWithQueue("Ask another question, or say 'stop' to finish.", () => {
             setTimeout(() => {
-              if (!shouldStopSpeechRef.current) {
+              if (!shouldStopSpeechRef.current && !isListening) {
                 startAutoListening()
               }
             }, 500)
@@ -679,6 +664,11 @@ function App() {
     setLoading(true)
     setResponse('Reading text...')
     
+    // Start listening for "stop" command immediately
+    if (micPermissionGranted) {
+      startAutoListening()
+    }
+    
     try {
       const imageData = await captureFrame()
       if (!imageData) {
@@ -698,9 +688,9 @@ function App() {
       shouldStopSpeechRef.current = false
       speakWithQueue(stripMarkdown(result), () => {
         if (!shouldStopSpeechRef.current) {
-          speakWithQueue("You can ask a question now, or say 'stop' to finish.", () => {
+          speakWithQueue("Ask another question, or say 'stop' to finish.", () => {
             setTimeout(() => {
-              if (!shouldStopSpeechRef.current) {
+              if (!shouldStopSpeechRef.current && !isListening) {
                 startAutoListening()
               }
             }, 500)
@@ -723,6 +713,11 @@ function App() {
     setLoading(true)
     setResponse('Checking navigation...')
     
+    // Start listening for "stop" command immediately
+    if (micPermissionGranted) {
+      startAutoListening()
+    }
+    
     try {
       const imageData = await captureFrame()
       if (!imageData) {
@@ -742,9 +737,9 @@ function App() {
       shouldStopSpeechRef.current = false
       speakWithQueue(stripMarkdown(result), () => {
         if (!shouldStopSpeechRef.current) {
-          speakWithQueue("You can ask a question now, or say 'stop' to finish.", () => {
+          speakWithQueue("Ask another question, or say 'stop' to finish.", () => {
             setTimeout(() => {
-              if (!shouldStopSpeechRef.current) {
+              if (!shouldStopSpeechRef.current && !isListening) {
                 startAutoListening()
               }
             }, 500)
@@ -809,31 +804,33 @@ function App() {
       
       <div className="glass-header p-4 md:p-6 border-b border-white/10">
         <h1 className="text-3xl md:text-4xl font-bold text-center bg-gradient-to-r from-white to-gray-400 bg-clip-text text-transparent">
-          AccessiBridge
+          Navya
         </h1>
-        <p className="text-center text-xs md:text-sm text-gray-400 mt-1">AI Accessibility Companion</p>
+        <p className="text-center text-xs md:text-sm text-gray-400 mt-1">Your guide through unfamiliar spaces</p>
       </div>
 
       <div className="flex gap-3 p-4 md:p-6">
         <button
           onClick={() => setMode('visual')}
-          className={`flex-1 py-3 md:py-4 rounded-xl font-semibold text-sm md:text-base transition-all ${
+          className={`flex-1 py-3 md:py-4 rounded-xl font-semibold text-sm md:text-base transition-all flex items-center justify-center gap-2 ${
             mode === 'visual' 
               ? 'glass-active border border-white/30' 
               : 'glass border border-white/10 hover:border-white/20'
           }`}
         >
-          👁️ Visual
+          <Eye className="w-5 h-5" />
+          <span>Visual</span>
         </button>
         <button
           onClick={() => setMode('hearing')}
-          className={`flex-1 py-3 md:py-4 rounded-xl font-semibold text-sm md:text-base transition-all ${
+          className={`flex-1 py-3 md:py-4 rounded-xl font-semibold text-sm md:text-base transition-all flex items-center justify-center gap-2 ${
             mode === 'hearing' 
               ? 'glass-active border border-white/30' 
               : 'glass border border-white/10 hover:border-white/20'
           }`}
         >
-          👂 Hearing
+          <Ear className="w-5 h-5" />
+          <span>Hearing</span>
         </button>
       </div>
 
@@ -845,21 +842,38 @@ function App() {
               autoPlay
               playsInline
               className="w-full h-full object-cover"
-              style={{ transform: 'scaleX(-1)' }}
+              style={{ transform: facingMode === 'user' ? 'scaleX(-1)' : 'none' }}
             />
             {!cameraActive && (
               <div className="absolute inset-0 flex items-center justify-center glass">
-                <p className="text-gray-400 text-sm md:text-base">Camera not active</p>
+                <div className="text-center">
+                  <CameraOff className="w-12 h-12 mx-auto mb-2 opacity-50" />
+                  <p className="text-gray-400 text-sm md:text-base">Camera not active</p>
+                </div>
               </div>
             )}
+            
+            {cameraActive && (
+              <button
+                onClick={switchCamera}
+                className="absolute top-4 right-4 glass p-3 rounded-full border border-white/30 hover:border-white/50 hover:scale-110 transition-all"
+                aria-label="Switch camera"
+              >
+                <SwitchCamera className="w-5 h-5" />
+              </button>
+            )}
+            
             {continuousMode && (
-              <div className="absolute top-3 right-3 glass-badge px-3 py-1.5 rounded-full text-xs md:text-sm font-bold animate-pulse border border-red-500/50">
-                🔴 LIVE
+              <div className="absolute top-4 left-4 glass-badge px-3 py-1.5 rounded-full text-xs md:text-sm font-bold flex items-center gap-2 border border-red-500/50">
+                <Circle className="w-2 h-2 fill-red-500 text-red-500 animate-pulse" />
+                <span>LIVE</span>
               </div>
             )}
+            
             {isListening && (
-              <div className="absolute bottom-3 left-3 glass-badge px-3 py-1.5 rounded-full text-xs md:text-sm font-bold animate-pulse border border-white/50">
-                🎤 Listening...
+              <div className="absolute bottom-4 left-4 glass-badge px-3 py-1.5 rounded-full text-xs md:text-sm font-bold flex items-center gap-2 border border-white/50 animate-pulse">
+                <Mic className="w-4 h-4" />
+                <span>Listening...</span>
               </div>
             )}
           </div>
@@ -869,7 +883,8 @@ function App() {
               onClick={() => setShowHistoryModal(true)}
               className="mb-4 glass px-4 py-2 rounded-xl text-sm font-semibold border border-white/20 hover:border-white/40 transition-all flex items-center gap-2"
             >
-              💬 {conversationHistory.length} messages · View History
+              <History className="w-4 h-4" />
+              <span>{conversationHistory.length} messages · View History</span>
             </button>
           )}
           
@@ -878,12 +893,24 @@ function App() {
           {!cameraActive ? (
             <button
               onClick={startCamera}
-              className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg mb-4 border border-white/20 hover:border-white/40 transition-all"
+              className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg mb-4 border border-white/20 hover:border-white/40 transition-all flex items-center justify-center gap-2"
             >
-              📷 Start Camera
+              <Camera className="w-5 h-5" />
+              <span>Start Camera</span>
             </button>
           ) : (
             <>
+              {/* STOP BUTTON - Shows when speaking or loading */}
+              {(loading || isSpeaking) && (
+                <button
+                  onClick={stopEverything}
+                  className="w-full mb-4 glass-button py-4 rounded-xl font-semibold text-base border border-red-500/50 hover:border-red-500/70 transition-all flex items-center justify-center gap-2 animate-pulse"
+                >
+                  <StopCircle className="w-5 h-5" />
+                  <span>Stop Navya (or say "stop")</span>
+                </button>
+              )}
+
               <div className="grid grid-cols-3 gap-3 mb-4">
                 <button
                   onClick={() => {
@@ -891,11 +918,12 @@ function App() {
                     setContinuousMode(false)
                     setFollowUpMode(false)
                   }}
-                  className={`py-3 md:py-4 rounded-xl text-xs md:text-sm font-semibold transition-all ${
+                  className={`py-3 md:py-4 rounded-xl text-xs md:text-sm font-semibold transition-all flex flex-col items-center justify-center gap-1 ${
                     visualMode === 'scene' ? 'glass-active border border-white/30' : 'glass border border-white/10 hover:border-white/20'
                   }`}
                 >
-                  🔍 Scene
+                  <Scan className="w-5 h-5" />
+                  <span>Scene</span>
                 </button>
                 <button
                   onClick={() => {
@@ -903,11 +931,12 @@ function App() {
                     setContinuousMode(false)
                     setFollowUpMode(false)
                   }}
-                  className={`py-3 md:py-4 rounded-xl text-xs md:text-sm font-semibold transition-all ${
+                  className={`py-3 md:py-4 rounded-xl text-xs md:text-sm font-semibold transition-all flex flex-col items-center justify-center gap-1 ${
                     visualMode === 'text' ? 'glass-active border border-white/30' : 'glass border border-white/10 hover:border-white/20'
                   }`}
                 >
-                  📖 Text
+                  <BookOpen className="w-5 h-5" />
+                  <span>Text</span>
                 </button>
                 <button
                   onClick={() => {
@@ -915,11 +944,12 @@ function App() {
                     setContinuousMode(false)
                     setFollowUpMode(false)
                   }}
-                  className={`py-3 md:py-4 rounded-xl text-xs md:text-sm font-semibold transition-all ${
+                  className={`py-3 md:py-4 rounded-xl text-xs md:text-sm font-semibold transition-all flex flex-col items-center justify-center gap-1 ${
                     visualMode === 'navigation' ? 'glass-active border border-white/30' : 'glass border border-white/10 hover:border-white/20'
                   }`}
                 >
-                  🧭 Nav
+                  <Navigation className="w-5 h-5" />
+                  <span>Nav</span>
                 </button>
               </div>
 
@@ -929,20 +959,40 @@ function App() {
                     <button
                       onClick={analyzeScene}
                       disabled={loading || continuousMode}
-                      className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg disabled:opacity-50 border border-white/20 hover:border-white/40 transition-all"
+                      className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg disabled:opacity-50 border border-white/20 hover:border-white/40 transition-all flex items-center justify-center gap-2"
                     >
-                      {loading ? '⏳ Analyzing...' : '🔍 Describe Scene'}
+                      {loading ? (
+                        <>
+                          <Zap className="w-5 h-5 animate-pulse" />
+                          <span>Analyzing...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Scan className="w-5 h-5" />
+                          <span>Describe Scene</span>
+                        </>
+                      )}
                     </button>
                     <button
                       onClick={() => setContinuousMode(!continuousMode)}
                       disabled={loading}
-                      className={`w-full glass-button py-3 md:py-4 rounded-xl font-semibold text-sm md:text-base border transition-all ${
+                      className={`w-full glass-button py-3 md:py-4 rounded-xl font-semibold text-sm md:text-base border transition-all flex items-center justify-center gap-2 ${
                         continuousMode 
                           ? 'border-red-500/50 hover:border-red-500/70' 
                           : 'border-white/20 hover:border-white/40'
                       } disabled:opacity-50`}
                     >
-                      {continuousMode ? '⏸️ Stop Continuous' : '▶️ Continuous (10s)'}
+                      {continuousMode ? (
+                        <>
+                          <Pause className="w-4 h-4" />
+                          <span>Stop Continuous</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-4 h-4" />
+                          <span>Continuous (10s)</span>
+                        </>
+                      )}
                     </button>
                   </>
                 )}
@@ -951,9 +1001,19 @@ function App() {
                   <button
                     onClick={analyzeText}
                     disabled={loading}
-                    className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg disabled:opacity-50 border border-white/20 hover:border-white/40 transition-all"
+                    className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg disabled:opacity-50 border border-white/20 hover:border-white/40 transition-all flex items-center justify-center gap-2"
                   >
-                    {loading ? '⏳ Reading...' : '📖 Read Text'}
+                    {loading ? (
+                      <>
+                        <Zap className="w-5 h-5 animate-pulse" />
+                        <span>Reading...</span>
+                      </>
+                    ) : (
+                      <>
+                        <BookOpen className="w-5 h-5" />
+                        <span>Read Text</span>
+                      </>
+                    )}
                   </button>
                 )}
 
@@ -961,34 +1021,47 @@ function App() {
                   <button
                     onClick={analyzeNavigation}
                     disabled={loading}
-                    className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg disabled:opacity-50 border border-white/20 hover:border-white/40 transition-all"
+                    className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg disabled:opacity-50 border border-white/20 hover:border-white/40 transition-all flex items-center justify-center gap-2"
                   >
-                    {loading ? '⏳ Checking...' : '🧭 Is It Safe?'}
+                    {loading ? (
+                      <>
+                        <Zap className="w-5 h-5 animate-pulse" />
+                        <span>Checking...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Navigation className="w-5 h-5" />
+                        <span>Is It Safe?</span>
+                      </>
+                    )}
                   </button>
                 )}
 
                 {conversationHistory.length > 0 && (
                   <button
                     onClick={clearConversation}
-                    className="w-full glass py-2 md:py-3 rounded-xl font-semibold text-sm border border-white/10 hover:border-white/20 transition-all"
+                    className="w-full glass py-2 md:py-3 rounded-xl font-semibold text-sm border border-white/10 hover:border-white/20 transition-all flex items-center justify-center gap-2"
                   >
-                    🗑️ Clear Memory
+                    <Trash2 className="w-4 h-4" />
+                    <span>Clear Memory</span>
                   </button>
                 )}
 
                 <button
                   onClick={stopCamera}
-                  className="w-full glass-button py-3 md:py-4 rounded-xl font-semibold text-sm md:text-base border border-red-500/30 hover:border-red-500/50 transition-all"
+                  className="w-full glass-button py-3 md:py-4 rounded-xl font-semibold text-sm md:text-base border border-red-500/30 hover:border-red-500/50 transition-all flex items-center justify-center gap-2"
                 >
-                  ⏹️ Stop Camera
+                  <CameraOff className="w-4 h-4" />
+                  <span>Stop Camera</span>
                 </button>
               </div>
 
               {followUpMode && !continuousMode && (
                 <div className="mb-4 glass p-4 rounded-xl border border-white/20">
-                  <p className="text-xs md:text-sm font-semibold mb-2">
-                    🎤 Voice Control Active
-                  </p>
+                  <div className="flex items-center gap-2 mb-2">
+                    <Mic className="w-4 h-4" />
+                    <p className="text-xs md:text-sm font-semibold">Voice Control Active</p>
+                  </div>
                   <p className="text-xs md:text-sm text-gray-400 mb-3">
                     <strong>Ask:</strong> Just speak!<br/>
                     <strong>Stop:</strong> Say "stop" anytime
@@ -1025,7 +1098,10 @@ function App() {
 
           {response && (
             <div className="glass p-4 rounded-xl border border-white/10">
-              <h3 className="font-bold mb-2 text-sm md:text-base">AI Response:</h3>
+              <div className="flex items-center gap-2 mb-2">
+                <Sparkles className="w-4 h-4" />
+                <h3 className="font-bold text-sm md:text-base">Navya's Response:</h3>
+              </div>
               <p className="text-xs md:text-sm leading-relaxed whitespace-pre-wrap text-gray-300">{response}</p>
             </div>
           )}
@@ -1037,37 +1113,40 @@ function App() {
           <div className="flex gap-3 mb-6">
             <button
               onClick={() => setHearingMode('captions')}
-              className={`flex-1 py-3 rounded-xl font-semibold text-sm transition-all ${
+              className={`flex-1 py-3 rounded-xl font-semibold text-sm transition-all flex items-center justify-center gap-2 ${
                 hearingMode === 'captions'
                   ? 'glass-active border border-white/30'
                   : 'glass border border-white/10 hover:border-white/20'
               }`}
             >
-              📝 Live Captions
+              <FileText className="w-4 h-4" />
+              <span>Live Captions</span>
             </button>
             <button
               onClick={() => setHearingMode('sounds')}
-              className={`flex-1 py-3 rounded-xl font-semibold text-sm transition-all ${
+              className={`flex-1 py-3 rounded-xl font-semibold text-sm transition-all flex items-center justify-center gap-2 ${
                 hearingMode === 'sounds'
                   ? 'glass-active border border-white/30'
                   : 'glass border border-white/10 hover:border-white/20'
               }`}
             >
-              🔊 Sound Detection
+              <Radio className="w-4 h-4" />
+              <span>Sound Detection</span>
             </button>
           </div>
 
           {hearingMode === 'captions' && (
             <>
               <div className="mb-6 glass rounded-2xl border border-white/10 p-6 min-h-[400px] max-h-[500px] overflow-y-auto">
-                <h2 className="text-xl md:text-2xl font-bold mb-4 flex items-center gap-2">
-                  {captioningActive && <span className="w-3 h-3 bg-red-500 rounded-full animate-pulse"></span>}
-                  Live Captions
-                </h2>
+                <div className="flex items-center gap-2 mb-4">
+                  {captioningActive && <Circle className="w-3 h-3 fill-red-500 text-red-500 animate-pulse" />}
+                  <h2 className="text-xl md:text-2xl font-bold">Live Captions</h2>
+                </div>
                 
                 {captions.length === 0 && !currentCaption && !captioningActive && (
                   <div className="text-center py-12 text-gray-400">
-                    <p className="text-lg mb-2">📝 No captions yet</p>
+                    <FileText className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                    <p className="text-lg mb-2">No captions yet</p>
                     <p className="text-sm">Start live captioning to see real-time speech-to-text</p>
                   </div>
                 )}
@@ -1095,16 +1174,18 @@ function App() {
                 {!captioningActive ? (
                   <button
                     onClick={startCaptioning}
-                    className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg border border-white/20 hover:border-white/40 transition-all"
+                    className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg border border-white/20 hover:border-white/40 transition-all flex items-center justify-center gap-2"
                   >
-                    🎤 Start Live Captions
+                    <Mic className="w-5 h-5" />
+                    <span>Start Live Captions</span>
                   </button>
                 ) : (
                   <button
                     onClick={stopCaptioning}
-                    className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg border border-red-500/50 hover:border-red-500/70 transition-all"
+                    className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg border border-red-500/50 hover:border-red-500/70 transition-all flex items-center justify-center gap-2"
                   >
-                    ⏹️ Stop Captions
+                    <MicOff className="w-5 h-5" />
+                    <span>Stop Captions</span>
                   </button>
                 )}
 
@@ -1112,16 +1193,18 @@ function App() {
                   <>
                     <button
                       onClick={exportTranscript}
-                      className="w-full glass py-3 md:py-4 rounded-xl font-semibold text-sm md:text-base border border-white/20 hover:border-white/40 transition-all"
+                      className="w-full glass py-3 md:py-4 rounded-xl font-semibold text-sm md:text-base border border-white/20 hover:border-white/40 transition-all flex items-center justify-center gap-2"
                     >
-                      💾 Export Transcript ({captions.length} captions)
+                      <Download className="w-4 h-4" />
+                      <span>Export Transcript ({captions.length} captions)</span>
                     </button>
                     
                     <button
                       onClick={clearCaptions}
-                      className="w-full glass py-2 md:py-3 rounded-xl font-semibold text-sm border border-white/10 hover:border-white/20 transition-all"
+                      className="w-full glass py-2 md:py-3 rounded-xl font-semibold text-sm border border-white/10 hover:border-white/20 transition-all flex items-center justify-center gap-2"
                     >
-                      🗑️ Clear Captions
+                      <Trash2 className="w-4 h-4" />
+                      <span>Clear Captions</span>
                     </button>
                   </>
                 )}
@@ -1141,48 +1224,39 @@ function App() {
           {hearingMode === 'sounds' && (
             <>
               <div className="mb-6 glass rounded-2xl border border-white/10 p-6 min-h-[400px] max-h-[500px] overflow-y-auto">
-                <h2 className="text-xl md:text-2xl font-bold mb-4 flex items-center gap-2">
-                  {soundDetectionActive && <span className="w-3 h-3 bg-green-500 rounded-full animate-pulse"></span>}
-                  Sound Events
-                  {soundDetectionActive && (
-                    <span className="text-sm text-gray-400">
-                      Volume: {currentVolume}%
+                <div className="flex items-center gap-2 mb-4">
+                  {soundDetectionActive && <Circle className="w-3 h-3 fill-green-500 text-green-500 animate-pulse" />}
+                  <h2 className="text-xl md:text-2xl font-bold">Sound Events</h2>
+                  {soundDetectionActive && aiClassifierReady && (
+                    <span className="text-sm text-gray-400 flex items-center gap-1">
+                      <Sparkles className="w-4 h-4" /> AI-Powered
                     </span>
                   )}
-                </h2>
-                
-                {soundDetectionActive && (
-                  <div className="mb-4 glass p-3 rounded-lg border border-white/10">
-                    <div className="flex items-center gap-3">
-                      <span className="text-xs text-gray-400 w-16">Level:</span>
-                      <div className="flex-1 h-3 glass rounded-full overflow-hidden border border-white/20">
-                        <div 
-                          className={`h-full transition-all duration-100 ${
-                            currentVolume > 60 ? 'bg-red-500' :
-                            currentVolume > 40 ? 'bg-yellow-500' :
-                            currentVolume > 20 ? 'bg-green-500' :
-                            'bg-blue-500'
-                          }`}
-                          style={{ width: `${currentVolume}%` }}
-                        />
-                      </div>
-                      <span className="text-xs font-mono w-12">{currentVolume}%</span>
-                    </div>
-                  </div>
-                )}
+                </div>
                 
                 {soundEvents.length === 0 && !soundDetectionActive && (
                   <div className="text-center py-12 text-gray-400">
-                    <p className="text-lg mb-2">🔇 No sounds detected yet</p>
-                    <p className="text-sm">Start sound detection to get real-time alerts</p>
+                    <Volume className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                    <p className="text-lg mb-2">No sounds detected yet</p>
+                    <p className="text-sm">Start AI sound detection to get real-time alerts</p>
+                    {!aiClassifierReady && (
+                      <p className="text-xs mt-2 text-yellow-500 flex items-center justify-center gap-1">
+                        <Zap className="w-3 h-3" />
+                        <span>AI classifier initializing...</span>
+                      </p>
+                    )}
                   </div>
                 )}
                 
                 {soundEvents.length === 0 && soundDetectionActive && (
                   <div className="text-center py-12 text-gray-400">
-                    <p className="text-lg mb-2 animate-pulse">👂 Listening for sounds...</p>
-                    <p className="text-sm">Make a loud noise to test detection</p>
-                    <p className="text-xs mt-2 text-gray-500">Threshold: 20% volume</p>
+                    <Volume className="w-12 h-12 mx-auto mb-3 animate-pulse" />
+                    <p className="text-lg mb-2">AI listening for sounds...</p>
+                    <p className="text-sm">Make a sound to test detection</p>
+                    <p className="text-xs mt-2 text-green-500 flex items-center justify-center gap-1">
+                      <Sparkles className="w-3 h-3" />
+                      <span>Using advanced audio analysis</span>
+                    </p>
                   </div>
                 )}
                 
@@ -1190,10 +1264,10 @@ function App() {
                   {soundEvents.map((event) => (
                     <div key={event.id} className={`p-4 rounded-lg border-2 ${getUrgencyColor(event.urgency)} transition-all animate-fadeIn`}>
                       <div className="flex items-start gap-3">
-                        <span className="text-3xl">{getSoundIcon(event.soundType)}</span>
+                        {renderSoundIcon(event.icon)}
                         <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className="font-bold text-sm uppercase">{event.soundType}</span>
+                          <div className="flex items-center gap-2 mb-1 flex-wrap">
+                            <span className="font-bold text-sm uppercase">{event.soundType.replace(/_/g, ' ')}</span>
                             <span className={`text-xs px-2 py-0.5 rounded-full ${
                               event.urgency === 'urgent' ? 'bg-red-500' :
                               event.urgency === 'attention' ? 'bg-yellow-500' :
@@ -1202,6 +1276,9 @@ function App() {
                               {event.urgency}
                             </span>
                             <span className="text-xs text-gray-400">{event.volume}%</span>
+                            <span className="text-xs px-2 py-0.5 rounded-full bg-white/10">
+                              {event.confidence}% confident
+                            </span>
                           </div>
                           <p className="text-sm text-gray-300 mb-1">{event.description}</p>
                           <p className="text-xs text-gray-500">{event.timestamp}</p>
@@ -1218,16 +1295,28 @@ function App() {
                 {!soundDetectionActive ? (
                   <button
                     onClick={startSoundDetection}
-                    className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg border border-white/20 hover:border-white/40 transition-all"
+                    disabled={!aiClassifierReady}
+                    className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg border border-white/20 hover:border-white/40 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
                   >
-                    🔊 Start Sound Detection
+                    {aiClassifierReady ? (
+                      <>
+                        <Sparkles className="w-5 h-5" />
+                        <span>Start AI Sound Detection</span>
+                      </>
+                    ) : (
+                      <>
+                        <Zap className="w-5 h-5 animate-pulse" />
+                        <span>Initializing AI...</span>
+                      </>
+                    )}
                   </button>
                 ) : (
                   <button
                     onClick={stopSoundDetection}
-                    className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg border border-red-500/50 hover:border-red-500/70 transition-all"
+                    className="w-full glass-button py-4 md:py-5 rounded-xl font-semibold text-base md:text-lg border border-red-500/50 hover:border-red-500/70 transition-all flex items-center justify-center gap-2"
                   >
-                    ⏹️ Stop Detection
+                    <MicOff className="w-5 h-5" />
+                    <span>Stop Detection</span>
                   </button>
                 )}
 
@@ -1235,29 +1324,33 @@ function App() {
                   <>
                     <button
                       onClick={exportSoundLog}
-                      className="w-full glass py-3 md:py-4 rounded-xl font-semibold text-sm md:text-base border border-white/20 hover:border-white/40 transition-all"
+                      className="w-full glass py-3 md:py-4 rounded-xl font-semibold text-sm md:text-base border border-white/20 hover:border-white/40 transition-all flex items-center justify-center gap-2"
                     >
-                      💾 Export Sound Log ({soundEvents.length} events)
+                      <Download className="w-4 h-4" />
+                      <span>Export Sound Log ({soundEvents.length} events)</span>
                     </button>
                     
                     <button
                       onClick={clearSoundEvents}
-                      className="w-full glass py-2 md:py-3 rounded-xl font-semibold text-sm border border-white/10 hover:border-white/20 transition-all"
+                      className="w-full glass py-2 md:py-3 rounded-xl font-semibold text-sm border border-white/10 hover:border-white/20 transition-all flex items-center justify-center gap-2"
                     >
-                      🗑️ Clear Log
+                      <Trash2 className="w-4 h-4" />
+                      <span>Clear Log</span>
                     </button>
                   </>
                 )}
               </div>
 
               <div className="mt-6 glass p-4 rounded-xl border border-white/10">
-                <h3 className="font-bold mb-2 text-sm">How it works:</h3>
+                <div className="flex items-center gap-2 mb-2">
+                  <Sparkles className="w-4 h-4" />
+                  <h3 className="font-bold text-sm">AI-Powered Detection</h3>
+                </div>
                 <ul className="text-xs text-gray-400 space-y-1">
-                  <li>• Detects sounds above 20% volume threshold</li>
-                  <li>• Real-time volume meter shows audio level</li>
-                  <li>• Screen flashes when sound detected</li>
-                  <li>• Phone vibrates for alerts</li>
-                  <li>• Volume-based classification (60%+ = urgent, 40%+ = attention, 20%+ = info)</li>
+                  <li>• Advanced audio frequency analysis</li>
+                  <li>• Detects speech and environmental sounds</li>
+                  <li>• Visual flash alerts + haptic vibration feedback</li>
+                  <li>• Export detailed logs with timestamps</li>
                 </ul>
               </div>
             </>
@@ -1269,19 +1362,24 @@ function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm" onClick={() => setShowHistoryModal(false)}>
           <div className="glass max-w-2xl w-full max-h-[80vh] overflow-y-auto rounded-2xl border border-white/20 p-6" onClick={(e) => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-4">
-              <h2 className="text-xl font-bold">Conversation History</h2>
+              <div className="flex items-center gap-2">
+                <History className="w-5 h-5" />
+                <h2 className="text-xl font-bold">Conversation History</h2>
+              </div>
               <button
                 onClick={() => setShowHistoryModal(false)}
-                className="glass px-3 py-1 rounded-lg text-sm border border-white/20 hover:border-white/40"
+                className="glass px-3 py-1 rounded-lg text-sm border border-white/20 hover:border-white/40 flex items-center gap-1"
               >
-                ✕ Close
+                <X className="w-4 h-4" />
+                <span>Close</span>
               </button>
             </div>
             <div className="space-y-3">
               {conversationHistory.map((msg, idx) => (
                 <div key={idx} className={`p-3 rounded-lg ${msg.role === 'user' ? 'glass border border-white/10' : 'glass-active border border-white/20'}`}>
-                  <div className="text-xs text-gray-400 mb-1">
-                    {msg.role === 'user' ? '👤 You' : '🤖 AI'} · {new Date(msg.timestamp).toLocaleTimeString()}
+                  <div className="text-xs text-gray-400 mb-1 flex items-center gap-1">
+                    {msg.role === 'user' ? <Eye className="w-3 h-3" /> : <Sparkles className="w-3 h-3" />}
+                    <span>{msg.role === 'user' ? 'You' : 'Navya'} · {new Date(msg.timestamp).toLocaleTimeString()}</span>
                   </div>
                   <p className="text-sm">{msg.content}</p>
                 </div>
