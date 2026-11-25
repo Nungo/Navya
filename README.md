@@ -1,5 +1,7 @@
 # AccessiBridge 🌉
 
+(updating)
+
 **AI-Powered Accessibility Companion for the Visually and Hearing Impaired**
 
 AccessiBridge bridges the gap between technology and accessibility, empowering 3.7 billion people worldwide with AI-driven visual and auditory assistance.
