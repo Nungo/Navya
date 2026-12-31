@@ -62,4 +62,7 @@ export const getHealth = () =>
 export const getLiveToken = (agent, opts = {}) => post('/api/live-token', { agent, ...opts })
 
 export const analyzeImage = (task, image, { question, history } = {}) =>
-  post('/api/vision', { task, image, question, history }).then((d) => d.text)
+  post('/api/vision', { task, image, question, history }).then((data) => data.text)
+
+export const getPlaceBrief = (venue, destination) =>
+  post('/api/place-brief', { venue, destination })

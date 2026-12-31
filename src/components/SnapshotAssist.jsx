@@ -1,19 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Camera, CameraOff, SwitchCamera, Scan, BookOpen, Navigation, Zap, StopCircle, Mic, Send, Trash2, Volume2,
+  Camera,
+  CameraOff,
+  SwitchCamera,
+  Scan,
+  BookOpen,
+  Zap,
+  StopCircle,
+  Mic,
+  Send,
+  Trash2,
+  Volume2,
 } from 'lucide-react'
 import { analyzeImage } from '../lib/api'
 import { openCamera, closeCamera, captureJpeg } from '../lib/camera'
-import { speak, stopSpeaking, alertUser } from '../lib/feedback'
+import { speak, stopSpeaking } from '../lib/feedback'
 
 const TASKS = [
-  { id: 'scene', icon: Scan, label: 'Describe', busy: 'Looking…', userText: 'Describe the scene' },
-  { id: 'text', icon: BookOpen, label: 'Read text', busy: 'Reading…', userText: 'Read the text' },
-  { id: 'navigation', icon: Navigation, label: 'Path clear?', busy: 'Checking…', userText: 'Is the path clear?' },
+  { id: 'scene', icon: Scan, label: 'Describe what I see', busy: 'Looking', userText: 'Describe the scene' },
+  { id: 'text', icon: BookOpen, label: 'Read visible text', busy: 'Reading', userText: 'Read the text' },
 ]
 
-const HISTORY_KEY = 'navya_conversation'
-const loadHistory = () => {
+const HISTORY_KEY = 'navya_quick_look_history'
+
+function loadHistory() {
   try {
     return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []
   } catch {
@@ -21,7 +31,6 @@ const loadHistory = () => {
   }
 }
 
-// One-tap photo analysis. Cheaper than Live Guide and works on any browser.
 export default function SnapshotAssist({ onNeedAccess }) {
   const videoRef = useRef(null)
   const lastImage = useRef(null)
@@ -32,26 +41,34 @@ export default function SnapshotAssist({ onNeedAccess }) {
   const [question, setQuestion] = useState('')
   const [listening, setListening] = useState(false)
   const [history, setHistory] = useState(loadHistory)
+  const [announcement, setAnnouncement] = useState('Quick Look ready')
 
   useEffect(() => {
     try {
       localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(-40)))
     } catch {
-      /* storage full or blocked */
+      /* storage unavailable */
     }
   }, [history])
 
-  useEffect(() => () => {
-    closeCamera(videoRef.current)
-    stopSpeaking()
-  }, [])
+  useEffect(
+    () => () => {
+      closeCamera(videoRef.current)
+      stopSpeaking()
+    },
+    [],
+  )
 
   const startCamera = async (mode = facing) => {
+    setAnnouncement('Opening camera')
     try {
       await openCamera(videoRef.current, mode)
       setCameraOn(true)
-    } catch (e) {
-      setAnswer(`Camera error: ${e.message}`)
+      setAnnouncement('Camera ready. Choose Describe what I see or Read visible text.')
+    } catch (err) {
+      const message = `Camera error: ${err.message}`
+      setAnswer(message)
+      setAnnouncement(message)
       speak('I could not open the camera.')
     }
   }
@@ -60,6 +77,7 @@ export default function SnapshotAssist({ onNeedAccess }) {
     closeCamera(videoRef.current)
     setCameraOn(false)
     stopSpeaking()
+    setAnnouncement('Camera off')
   }
 
   const flip = async () => {
@@ -69,196 +87,224 @@ export default function SnapshotAssist({ onNeedAccess }) {
     await startCamera(next)
   }
 
-  const run = async (taskId, q) => {
+  const run = async (taskId, followUpQuestion) => {
     if (loading) return
-    const task = TASKS.find((t) => t.id === taskId)
+    const task = TASKS.find((entry) => entry.id === taskId)
     const image = taskId === 'followup' ? lastImage.current : captureJpeg(videoRef.current, 1280, 0.8)
     if (!image) {
+      setAnnouncement('No picture yet. Point the camera and try again.')
       speak('No picture yet. Point the camera and try again.')
       return
     }
     if (taskId !== 'followup') lastImage.current = image
 
     stopSpeaking()
-    setLoading(task?.busy || 'Thinking…')
-    speak(task?.busy || 'Thinking', { rate: 1.1 })
+    const busyMessage = task?.busy || 'Thinking'
+    setLoading(busyMessage)
+    setAnnouncement(`${busyMessage}. Please wait.`)
+    speak(busyMessage, { rate: 1.1 })
     try {
-      const text = await analyzeImage(taskId, image, { question: q, history })
+      const text = await analyzeImage(taskId, image, { question: followUpQuestion, history })
       setAnswer(text)
-      setHistory((h) => [
-        ...h,
-        { role: 'user', content: q || task.userText, timestamp: Date.now() },
+      setHistory((previous) => [
+        ...previous,
+        { role: 'user', content: followUpQuestion || task.userText, timestamp: Date.now() },
         { role: 'assistant', content: text, timestamp: Date.now() },
       ])
-      if (taskId === 'navigation') {
-        if (/^stop/i.test(text)) alertUser('urgent')
-        else if (/^caution/i.test(text)) alertUser('caution')
-      }
+      setAnnouncement('Answer ready')
       speak(text, { rate: 0.95 })
     } catch (err) {
       if (err.status === 401) onNeedAccess?.()
       setAnswer(err.message)
+      setAnnouncement(`Error: ${err.message}`)
       speak(err.message)
     } finally {
       setLoading(null)
     }
   }
 
-  const askFollowUp = (q = question) => {
-    if (!q.trim()) return
+  const askFollowUp = (value = question) => {
+    if (!value.trim()) return
     setQuestion('')
-    run('followup', q.trim())
+    run('followup', value.trim())
   }
 
   const listenOnce = () => {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition
-    if (!SR) {
-      speak('Voice questions are not supported in this browser. Type your question instead, or use Live Guide.')
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!SpeechRecognition) {
+      const message = 'Voice questions are not supported in this browser. Type your question instead.'
+      setAnnouncement(message)
+      speak(message)
       return
     }
     stopSpeaking()
-    const rec = new SR()
-    rec.lang = navigator.language || 'en-US'
-    rec.interimResults = false
-    rec.onresult = (e) => {
-      const q = e.results[0][0].transcript
-      setQuestion(q)
-      askFollowUp(q)
+    const recognition = new SpeechRecognition()
+    recognition.lang = 'en-ZA'
+    recognition.interimResults = false
+    recognition.onresult = (event) => {
+      const value = event.results[0][0].transcript
+      setQuestion(value)
+      askFollowUp(value)
     }
-    rec.onend = () => setListening(false)
-    rec.onerror = () => setListening(false)
+    recognition.onend = () => setListening(false)
+    recognition.onerror = () => {
+      setListening(false)
+      setAnnouncement('I could not hear the question. Please try again or type it.')
+    }
     setListening(true)
-    rec.start()
+    setAnnouncement('Listening for your question')
+    recognition.start()
   }
 
   return (
     <div>
-      <div className="mb-4 relative bg-black rounded-2xl overflow-hidden aspect-[3/4] sm:aspect-video max-h-[55vh] border border-white/10">
+      <div className="flex items-center gap-3 mb-2">
+        <Camera className="w-7 h-7" aria-hidden="true" />
+        <h1 className="text-3xl font-bold">Quick Look</h1>
+      </div>
+      <p className="text-gray-300 mb-5">Take one picture for a description or to read visible text.</p>
+      <div className="sr-only" aria-live="assertive" aria-atomic="true">{announcement}</div>
+
+      <div className="mb-4 relative bg-black rounded-2xl overflow-hidden aspect-[3/4] sm:aspect-video max-h-[55vh] border border-white/15">
         <video
           ref={videoRef}
           autoPlay
           playsInline
           muted
+          aria-label="Quick Look camera preview"
           className="w-full h-full object-cover"
           style={{ transform: facing === 'user' ? 'scaleX(-1)' : 'none' }}
         />
         {!cameraOn && (
-          <div className="absolute inset-0 flex items-center justify-center glass">
-            <div className="text-center">
-              <CameraOff className="w-12 h-12 mx-auto mb-2 opacity-50" />
-              <p className="text-gray-400">Camera off</p>
-            </div>
+          <div className="absolute inset-0 flex items-center justify-center glass" aria-hidden="true">
+            <CameraOff className="w-14 h-14 opacity-60" />
           </div>
         )}
         {cameraOn && (
           <button
+            type="button"
             onClick={flip}
-            className="absolute top-3 right-3 glass p-3 rounded-full border border-white/30"
+            className="absolute top-3 right-3 glass min-w-12 min-h-12 p-3 rounded-full border border-white/40"
             aria-label={`Switch to ${facing === 'user' ? 'back' : 'front'} camera`}
           >
-            <SwitchCamera className="w-5 h-5" />
+            <SwitchCamera className="w-6 h-6" aria-hidden="true" />
           </button>
         )}
       </div>
 
       {!cameraOn ? (
         <button
+          type="button"
           onClick={() => startCamera()}
-          className="w-full glass-button py-5 rounded-xl font-semibold text-lg mb-4 border border-white/20 hover:border-white/40 flex items-center justify-center gap-2"
+          className="w-full bg-white text-black py-5 min-h-16 rounded-xl font-bold text-xl mb-4 flex items-center justify-center gap-3 focus:outline-none focus:ring-4 focus:ring-blue-400"
         >
-          <Camera className="w-5 h-5" />
-          <span>Start camera</span>
+          <Camera className="w-6 h-6" aria-hidden="true" />
+          Start camera
         </button>
       ) : (
         <>
-          <div className="grid grid-cols-3 gap-3 mb-3">
-            {TASKS.map(({ id, icon: Icon, label }) => (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+            {TASKS.map(({ id, icon: Icon, label }, index) => (
               <button
+                type="button"
                 key={id}
                 onClick={() => run(id)}
-                disabled={!!loading}
-                className="py-5 rounded-xl font-semibold text-sm glass-button border border-white/20 hover:border-white/40 flex flex-col items-center gap-1 disabled:opacity-50"
+                disabled={Boolean(loading)}
+                className={`min-h-16 p-4 rounded-xl font-bold flex items-center justify-center gap-3 disabled:opacity-50 ${
+                  index === 0 ? 'bg-white text-black' : 'glass-button border border-white/30 text-white'
+                }`}
               >
-                <Icon className="w-6 h-6" />
+                <Icon className="w-6 h-6" aria-hidden="true" />
                 <span>{label}</span>
               </button>
             ))}
           </div>
 
           {loading && (
-            <div className="mb-3 flex items-center justify-center gap-2 text-sm text-gray-300" role="status">
-              <Zap className="w-4 h-4 animate-pulse" /> {loading}
+            <div className="mb-3 flex items-center justify-center gap-2 min-h-12 text-gray-200" role="status" aria-live="polite">
+              <Zap className="w-5 h-5 animate-pulse" aria-hidden="true" /> {loading}
             </div>
           )}
 
           <div className="grid grid-cols-2 gap-3 mb-4">
             <button
+              type="button"
               onClick={stopSpeaking}
-              className="py-3 rounded-xl font-semibold text-sm glass border border-white/15 flex items-center justify-center gap-2"
+              className="min-h-14 rounded-xl font-semibold glass border border-white/25 flex items-center justify-center gap-2"
             >
-              <StopCircle className="w-4 h-4" /> Stop talking
+              <StopCircle className="w-5 h-5" aria-hidden="true" /> Stop speech
             </button>
             <button
+              type="button"
               onClick={stopCamera}
-              className="py-3 rounded-xl font-semibold text-sm glass border border-red-500/30 flex items-center justify-center gap-2"
+              className="min-h-14 rounded-xl font-semibold glass border border-red-500/50 flex items-center justify-center gap-2"
             >
-              <CameraOff className="w-4 h-4" /> Camera off
+              <CameraOff className="w-5 h-5" aria-hidden="true" /> Camera off
             </button>
           </div>
         </>
       )}
 
       {answer && (
-        <div className="glass p-4 rounded-xl border border-white/10 mb-4" aria-live="polite">
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="font-bold text-sm">Navya</h3>
-            <button onClick={() => speak(answer, { rate: 0.95 })} className="text-xs flex items-center gap-1 text-gray-300" aria-label="Read answer again">
-              <Volume2 className="w-4 h-4" /> Repeat
+        <section className="glass p-5 rounded-xl border border-white/20 mb-4" aria-labelledby="quick-look-answer" aria-live="polite">
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <h2 id="quick-look-answer" className="font-bold text-xl">Navya says</h2>
+            <button
+              type="button"
+              onClick={() => speak(answer, { rate: 0.95 })}
+              className="min-w-12 min-h-12 flex items-center justify-center rounded-lg border border-white/25"
+              aria-label="Read the answer again"
+            >
+              <Volume2 className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
-          <p className="text-sm leading-relaxed whitespace-pre-wrap text-gray-200">{answer}</p>
-        </div>
+          <p className="leading-relaxed whitespace-pre-wrap text-gray-100">{answer}</p>
+        </section>
       )}
 
       {lastImage.current && (
-        <div className="glass p-4 rounded-xl border border-white/15 mb-4">
-          <p className="text-xs text-gray-400 mb-2">Ask about the last picture</p>
+        <section className="glass p-4 rounded-xl border border-white/20 mb-4" aria-labelledby="follow-up-title">
+          <h2 id="follow-up-title" className="font-bold mb-2">Ask about the last picture</h2>
           <div className="flex gap-2">
             <button
+              type="button"
               onClick={listenOnce}
-              disabled={!!loading}
-              className={`px-3 rounded-lg border ${listening ? 'border-red-500/60 animate-pulse' : 'border-white/20'} glass-button disabled:opacity-50`}
-              aria-label="Ask by voice"
+              disabled={Boolean(loading)}
+              className={`min-w-14 min-h-14 rounded-xl border ${listening ? 'border-red-400 animate-pulse' : 'border-white/30'} glass-button disabled:opacity-50`}
+              aria-label={listening ? 'Listening for your question' : 'Ask by voice'}
             >
-              <Mic className="w-5 h-5" />
+              <Mic className="w-6 h-6 mx-auto" aria-hidden="true" />
             </button>
+            <label htmlFor="photo-question" className="sr-only">Question about the last picture</label>
             <input
+              id="photo-question"
               value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && askFollowUp()}
-              placeholder="e.g. What colour is the shirt?"
-              className="flex-1 min-w-0 px-3 py-2 glass rounded-lg text-sm border border-white/10 focus:border-white/30 outline-none"
-              disabled={!!loading}
-              aria-label="Question about the last picture"
+              onChange={(event) => setQuestion(event.target.value)}
+              onKeyDown={(event) => event.key === 'Enter' && askFollowUp()}
+              placeholder="What colour is the shirt?"
+              className="flex-1 min-w-0 px-4 py-3 glass rounded-xl border border-white/20 focus:ring-4 focus:ring-blue-400 outline-none"
+              disabled={Boolean(loading)}
             />
             <button
+              type="button"
               onClick={() => askFollowUp()}
-              disabled={!!loading || !question.trim()}
-              className="glass-button px-3 rounded-lg border border-white/20 disabled:opacity-50"
+              disabled={Boolean(loading) || !question.trim()}
+              className="min-w-14 min-h-14 glass-button rounded-xl border border-white/30 disabled:opacity-50"
               aria-label="Send question"
             >
-              <Send className="w-5 h-5" />
+              <Send className="w-6 h-6 mx-auto" aria-hidden="true" />
             </button>
           </div>
-        </div>
+        </section>
       )}
 
       {history.length > 0 && (
         <button
+          type="button"
           onClick={() => setHistory([])}
-          className="w-full glass py-2 rounded-xl text-sm border border-white/10 flex items-center justify-center gap-2 text-gray-400"
+          className="w-full min-h-12 glass rounded-xl border border-white/15 flex items-center justify-center gap-2 text-gray-300"
         >
-          <Trash2 className="w-4 h-4" /> Clear memory ({history.length / 2 | 0} questions)
+          <Trash2 className="w-5 h-5" aria-hidden="true" /> Clear Quick Look history
         </button>
       )}
     </div>

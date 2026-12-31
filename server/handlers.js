@@ -4,6 +4,8 @@ import { buildAgent } from './agents.js'
 // ---------- shared helpers ----------
 
 const GEMINI_TIMEOUT_MS = 25_000
+const MAX_MISSION_CONTEXT_CHARS = 6_000
+const MAX_PLACE_FIELD_CHARS = 160
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -31,7 +33,39 @@ function reportGeminiError(operation, model, err) {
   return err
 }
 
-// Optional shared passcode so strangers can't spend your API credits.
+function optionalBoolean(value, field) {
+  if (value === undefined) return false
+  if (typeof value !== 'boolean') throw new HttpError(400, `${field} must be true or false`)
+  return value
+}
+
+function missionContext(value) {
+  if (value === undefined || value === null) return ''
+  if (typeof value !== 'string') throw new HttpError(400, 'context must be text')
+  return value.trim().slice(0, MAX_MISSION_CONTEXT_CHARS)
+}
+
+function placeField(value, field) {
+  if (typeof value !== 'string' || !value.trim()) throw new HttpError(400, `${field} is required`)
+  return value.trim().slice(0, MAX_PLACE_FIELD_CHARS)
+}
+
+function safeSource(chunk) {
+  const source = chunk?.web || chunk?.maps || chunk?.retrievedContext
+  if (!source?.uri) return null
+  try {
+    const url = new URL(source.uri)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    return {
+      title: String(source.title || url.hostname).slice(0, 200),
+      url: url.toString(),
+    }
+  } catch {
+    return null
+  }
+}
+
+// Optional shared passcode so strangers cannot spend API credits.
 export function checkAccess(env, headers) {
   const required = env.NAVYA_ACCESS_CODE
   if (!required) return
@@ -39,15 +73,14 @@ export function checkAccess(env, headers) {
   if (given !== required) throw new HttpError(401, 'Access code required')
 }
 
-// Best-effort per-IP rate limit. On serverless this resets per instance,
-// so treat it as a speed bump, not a wall.
+// Best-effort per-IP rate limit. Serverless instances do not share this map.
 const hits = new Map()
 export function rateLimit(env, ip, bucket) {
   const perMin = Number(env.NAVYA_RATE_LIMIT_PER_MIN || 20)
   if (!perMin) return
   const key = `${bucket}:${ip}`
   const now = Date.now()
-  const recent = (hits.get(key) || []).filter((t) => now - t < 60_000)
+  const recent = (hits.get(key) || []).filter((time) => now - time < 60_000)
   if (recent.length >= perMin) throw new HttpError(429, 'Too many requests, slow down a bit')
   recent.push(now)
   hits.set(key, recent)
@@ -56,10 +89,21 @@ export function rateLimit(env, ip, bucket) {
 // ---------- /api/live-token ----------
 
 export async function createLiveToken(env, body = {}) {
-  const agent = buildAgent(body.agent, env, {
-    watch: !!body.watch,
-    resumeHandle: typeof body.resumeHandle === 'string' ? body.resumeHandle : undefined,
-  })
+  let options = {}
+  if (body.agent === 'guide') {
+    if (body.mission !== 'grocery' && body.mission !== 'place') {
+      throw new HttpError(400, 'mission must be "grocery" or "place"')
+    }
+    options = {
+      mission: body.mission,
+      context: missionContext(body.context),
+      watch: optionalBoolean(body.watch, 'watch'),
+      lowData: optionalBoolean(body.lowData, 'lowData'),
+      resumeHandle: typeof body.resumeHandle === 'string' ? body.resumeHandle.slice(0, 2_000) : undefined,
+    }
+  }
+
+  const agent = buildAgent(body.agent, env, options)
   if (!agent) throw new HttpError(400, `Unknown agent "${body.agent}"`)
 
   const apiVersion = env.GEMINI_LIVE_API_VERSION || 'v1alpha'
@@ -78,7 +122,6 @@ export async function createLiveToken(env, body = {}) {
         expireTime: new Date(now + sessionMinutes * 60_000).toISOString(),
         newSessionExpireTime: new Date(now + 60_000).toISOString(),
         liveConnectConstraints: { model: agent.model, config: agent.config },
-        // Lock exactly the fields we set (prompt, tools, voice, model...).
         lockAdditionalFields: [],
       },
     })
@@ -96,31 +139,15 @@ export async function createLiveToken(env, body = {}) {
   }
 }
 
-// ---------- /api/vision (snapshot mode) ----------
+// ---------- /api/vision (Quick Look) ----------
 
 const PROMPTS = {
-  scene: `You are helping a blind or low-vision person. Describe this photo for them, spoken aloud, so keep it plain text with no markdown, symbols or headings.
-Cover, in this order and briefly:
-1. What kind of place this is.
-2. Any hazards (steps, obstacles, traffic, wet floors) and where they are.
-3. The main objects and people, using clock-face directions and rough distances.
-4. Any readable text, quoted exactly.
-5. Lighting and notable colours, only if useful.
-Keep it under 120 words unless the scene is complex.`,
+  scene: `You are helping a blind or low-vision person in South Africa. Describe this photo for spoken playback, using plain text with no markdown.
+Start with the type of place. Then mention immediate hazards, main objects and people with clock-face directions, readable text, and useful colours or lighting. If the view is unclear, say so and tell the user how to move the phone or turn their head slowly to scan. Keep it under 120 words unless the scene is complex.`,
 
-  text: `You are reading text aloud for a blind or low-vision person. Plain text only, no markdown.
-- Read ALL visible text exactly, in natural reading order. Mention the title or heading first.
-- For menus, receipts or labels, keep items grouped sensibly (item then price).
-- If part is cut off or blurry, say which part and how to move the camera to fix it.
-- If there's no readable text, say "I can't find any readable text" and suggest moving closer or adding light.`,
+  text: `Read all visible text aloud for a blind or low-vision person. Use plain text with no markdown. Read in natural order and keep items with their prices. Read Rand prices and South African date formats exactly. If anything is cut off or blurry, say which part and how to move the phone. If there is no readable text, say so.`,
 
-  navigation: `You are helping a blind or low-vision person decide whether the path ahead looks clear. Plain text only, no markdown.
-Start with exactly one of: "Looks clear.", "Caution.", or "Stop."
-Then in two or three short sentences: what's directly ahead, any obstacles or hazards with clock-face direction and rough distance, and what to do.
-If the image is too dark or blurry to judge, start with "Caution." and say so.
-Remind them to confirm with their cane, guide dog or a sighted person before crossing roads.`,
-
-  followup: `You are helping a blind or low-vision person understand a photo they took. Answer their question directly and briefly, in plain text with no markdown. If you can't tell from the image, say so.`,
+  followup: `Answer the user's question about their photo directly and briefly in plain text. If the answer is not visible, say that you cannot tell and suggest a useful camera movement.`,
 }
 
 export async function analyzeImage(env, body = {}) {
@@ -136,7 +163,7 @@ export async function analyzeImage(env, body = {}) {
     prompt +=
       '\n\nEarlier in this conversation:\n' +
       history
-        .map((m) => `${m.role === 'user' ? 'User' : 'Navya'}: ${String(m.content).slice(0, 600)}`)
+        .map((message) => `${message.role === 'user' ? 'User' : 'Navya'}: ${String(message.content).slice(0, 600)}`)
         .join('\n')
   }
   if (question) prompt += `\n\nUser's question: ${String(question).slice(0, 500)}`
@@ -167,6 +194,63 @@ export async function analyzeImage(env, body = {}) {
   return { text }
 }
 
+// ---------- /api/place-brief ----------
+
+export async function createPlaceBrief(env, body = {}) {
+  const venue = placeField(body.venue, 'venue')
+  const destination = placeField(body.destination, 'destination')
+  const model = env.GEMINI_VISION_MODEL || 'gemini-3.5-flash'
+  const ai = new GoogleGenAI({
+    apiKey: getApiKey(env),
+    httpOptions: { timeout: GEMINI_TIMEOUT_MS },
+  })
+  const prompt = `Use Google Search to prepare a short spoken orientation brief for a blind or low-vision person travelling independently in South Africa.
+
+Venue: ${venue}
+Destination: ${destination}
+
+In plain text with no markdown, cover only information supported by current search results:
+- the likely level or floor
+- nearby anchor stores, platforms, gates, or other useful landmarks
+- the nearest named entrance or parking area, when available
+- the information desk or security point, when available
+- accessible entrances, lifts, or step-free routes, when available
+Use landmarks rather than precise walking distances. Do not invent missing details. Keep the brief under 140 words. End with this exact sentence: "I may be uncertain, and this information may be outdated, so confirm the signs or ask staff when you arrive."`
+
+  let result
+  try {
+    result = await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        temperature: 0.2,
+        tools: [{ googleSearch: {} }],
+      },
+    })
+  } catch (err) {
+    throw reportGeminiError('placeBrief.generateContent', model, err)
+  }
+
+  let text = result.text?.trim()
+  if (!text) throw new HttpError(502, 'The model returned an empty place brief, try again')
+  if (!/uncertain/i.test(text) || !/outdated/i.test(text)) {
+    text += ' I may be uncertain, and this information may be outdated, so confirm the signs or ask staff when you arrive.'
+  }
+
+  const chunks = result.candidates?.[0]?.groundingMetadata?.groundingChunks || []
+  const sources = []
+  const seen = new Set()
+  for (const chunk of chunks) {
+    const source = safeSource(chunk)
+    if (!source || seen.has(source.url)) continue
+    seen.add(source.url)
+    sources.push(source)
+    if (sources.length === 8) break
+  }
+
+  return { text, sources, venue, destination }
+}
+
 // ---------- /api/health ----------
 
 export function health(env) {
@@ -175,7 +259,6 @@ export function health(env) {
     hasApiKey: !!env.GEMINI_API_KEY,
     accessCodeRequired: !!env.NAVYA_ACCESS_CODE,
     liveModel: env.GEMINI_LIVE_MODEL || 'gemini-3.8-live',
-    transcribeModel: env.GEMINI_TRANSCRIBE_MODEL || 'gemini-3.5-transcribe-live',
     visionModel: env.GEMINI_VISION_MODEL || 'gemini-3.5-flash',
   }
 }
@@ -190,6 +273,7 @@ export async function route(name, { env, method, headers, body, ip }) {
     rateLimit(env, ip || 'unknown', name)
     if (name === 'live-token') return { status: 200, json: await createLiveToken(env, body) }
     if (name === 'vision') return { status: 200, json: await analyzeImage(env, body) }
+    if (name === 'place-brief') return { status: 200, json: await createPlaceBrief(env, body) }
     throw new HttpError(404, 'Not found')
   } catch (err) {
     const status = err.status || 500
