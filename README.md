@@ -1,112 +1,94 @@
-# AccessiBridge 🌉
+# Navya
 
-(updating)
+**A live AI guide for blind, low-vision, Deaf and hard-of-hearing people.**
+(Formerly AccessiBridge, built for the Gemini 3 Global Hackathon, Feb 2026.)
 
-**AI-Powered Accessibility Companion for the Visually and Hearing Impaired**
+Navya has two sides:
 
-AccessiBridge bridges the gap between technology and accessibility, empowering 3.7 billion people worldwide with AI-driven visual and auditory assistance.
+### Visual
+- **Live Guide** (live agent): a real-time voice conversation with Gemini 3.8 Live that watches through the phone camera at one frame per second. You talk to it naturally, interrupt it, and ask "what's in front of me?", "read this", "is the path clear?". It gives clock-face directions, reads text, and **vibrates and flashes the phone** for hazards through a tool call.
+  - **Watch mode**: Navya stays quiet and only speaks up when something changes (steps, doors, obstacles). It's proactive, so it costs more.
+- **Snapshot**: one-tap photo analysis (describe, read text, path check) with follow-up questions. It's cheaper and works in any browser.
 
-## 🎯 The Problem
+### Hearing
+- **Live Captions** (live agent): real-time captions from Gemini 3.5 Transcribe Live. It works in any browser, detects language automatically, and falls back to the browser's own speech recognition if the server is down.
+- **Sound Alerts**: on-device sound recognition with Google's YAMNet model (alarms, doorbells, knocking, babies crying, dogs, car horns, glass breaking and more). The phone flashes and vibrates by urgency. It's free and private, and audio never leaves the phone.
 
-- **2.2 billion people** have visual impairments globally
-- **1.5 billion people** experience hearing loss
-- Current assistive technologies are expensive, fragmented, and require multiple apps
-- Real-time environmental awareness remains a critical unmet need
+## How it fits together
 
-## 💡 The Solution
-
-AccessiBridge is a unified web application that provides:
-
-### 👁️ **Visual Assistance** (for Blind/Low Vision Users)
-- **Scene Description**: AI-powered detailed environmental analysis
-- **Text Reading**: OCR with text-to-speech for documents, signs, menus
-- **Navigation Safety**: Real-time obstacle detection and path guidance
-- **Voice Control**: Hands-free operation with natural language follow-up questions
-- **Conversation Memory**: Context-aware responses across sessions
-
-### 👂 **Hearing Assistance** (for Deaf/Hard of Hearing Users)
-- **Live Captions**: Real-time speech-to-text transcription
-- **Sound Detection**: AI-powered environmental sound classification
-- **Visual Alerts**: Screen flashes for important sounds
-- **Haptic Feedback**: Vibration alerts for urgent sounds (fire alarm, doorbell)
-- **Export Logs**: Save transcripts and sound events for later review
-
-## 🛠️ Tech Stack
-
-- **Frontend**: React + Vite + Tailwind CSS
-- **AI**: Google Gemini 2.5 Flash (vision + text analysis)
-- **Speech**: Web Speech API (captions + voice control)
-- **Audio**: Web Audio API (volume-based sound detection)
-- **Hosting**: Vercel
-
-## ✨ Key Features
-
-- **Fully Responsive**: Works on desktop, tablet, and mobile
-- **Real-Time Processing**: Instant AI analysis and feedback
-- **Offline-Ready Audio**: Browser-based speech recognition (no API calls)
-- **Accessible UI**: High-contrast glass morphism design
-- **Privacy-First**: All processing happens client-side or via secure APIs
-
-## 🚀 Live Demo
-
-**[Try AccessiBridge](https://accessi-bridge.vercel.app/)**
-
-## 📸 Screenshots
-
-![alt text](<images/Screenshot_20260210_015651_Samsung Internet.jpg>)
-![alt text](<images/Screenshot_20260210_015621_Samsung Internet.jpg>)
-![alt text](<images/Screenshot_20260210_015610_Samsung Internet.jpg>)
-![alt text](<images/Screenshot_20260210_015558_Samsung Internet.jpg>)
-![alt text](<images/Screenshot_20260210_015545_Samsung Internet.jpg>)
-![alt text](<images/Screenshot_20260210_015439_Samsung Internet.jpg>)
-![alt text](<images/Screenshot_20260210_015427_Samsung Internet.jpg>)
-![alt text](<images/Screenshot_20260210_015410_Samsung Internet.jpg>)
-
-## 🏗️ Local Development
-```bash
-# Clone repository
-git clone https://github.com/Nungo/AccessiBridge.git
-cd AccessiBridge
-
-# Install dependencies
-npm install
-
-# Add environment variables
-# Create .env file with:
-# VITE_GEMINI_API_KEY=your_gemini_api_key
-
-# Run development server
-npm run dev
+```
+Browser (React + Vite)                   Your server (/api, Vercel functions)        Google
+─────────────────────                    ───────────────────────────────────        ──────
+Live Guide / Captions ──POST /api/live-token──▶ creates a 1-use ephemeral token ──▶ Gemini API
+        │                                       with model + prompt + tools LOCKED
+        └──────── WebSocket (token) ────────────────────────────────────────────▶ Gemini Live
+Snapshot ─────────POST /api/vision──────────▶ calls Gemini with the real key ────▶ Gemini API
+Sound Alerts: runs fully in the browser (MediaPipe + YAMNet)
 ```
 
-## 🎯 Impact
+The real `GEMINI_API_KEY` only ever lives on the server. The browser gets short-lived tokens that work only for the Live model and system prompt the server chose.
 
-**Target Audience**: 3.7 billion people globally
-- Visual impairments: 2.2B
-- Hearing loss: 1.5B
+## Setup
 
-**Use Cases**:
-- Daily navigation and independence
-- Reading documents, menus, signs
-- Safety alerts for deaf users
-- Educational accessibility
-- Workplace accommodation
+```bash
+npm install
+cp .env.example .env        # then paste your GEMINI_API_KEY
+npm run dev                 # http://localhost:5173
+```
 
-## 🏆 Built For
+The dev server serves `/api/*` itself using `.env`, so you don't need the Vercel CLI locally.
 
-Gemini 3 Global Hackathon (February 2026)
+**Testing on your phone:** camera and mic need HTTPS. Set `DEV_HTTPS=true` in `.env`, run `npm run dev`, and open the `https://<your-LAN-IP>:5173` address it prints. Accept the certificate warning.
 
-## 👨‍💻 Creator
+### Environment variables
 
-**Nungo Tshidzumba**
-- Creative Technologist
-- Portfolio: [nungotshidzumba.com](https://nungotshidzumba.com)
-- GitHub: [@Nungo]
+| Variable | Required | What it does |
+|---|---|---|
+| `GEMINI_API_KEY` | ✅ | From [Google AI Studio](https://aistudio.google.com/apikey). Enable billing for production. |
+| `NAVYA_ACCESS_CODE` | Recommended in prod | Shared passcode. The app asks for it once and stores it on the device. |
+| `GEMINI_LIVE_MODEL` | | Live Guide model (default `gemini-3.8-live`) |
+| `GEMINI_TRANSCRIBE_MODEL` | | Captions model (default `gemini-3.5-transcribe-live`) |
+| `GEMINI_VISION_MODEL` | | Snapshot model (default `gemini-3.5-flash`) |
+| `GEMINI_LIVE_API_VERSION` | | `v1alpha` (what the SDK expects for ephemeral tokens) |
+| `NAVYA_VOICE` | | Live Guide voice (default `Kore`) |
+| `NAVYA_LIVE_SEARCH` | | `true` lets the guide use Google Search |
+| `NAVYA_SESSION_MINUTES` | | Live token lifetime (default 30) |
+| `NAVYA_CAPTION_LANGUAGES` | | Language hints, e.g. `en-ZA,zu-ZA,af-ZA` (empty = auto) |
+| `NAVYA_RATE_LIMIT_PER_MIN` | | Per-IP request limit (default 20) |
+| `DEV_HTTPS` | | `true` gives a self-signed HTTPS dev server for phone testing |
 
-## 📄 License
+### Deploy to Vercel
 
-MIT License - See LICENSE file for details
+1. Import the repo into Vercel. It auto-detects Vite, and the `api/` folder becomes serverless functions.
+2. Add `GEMINI_API_KEY` and `NAVYA_ACCESS_CODE` under Settings → Environment Variables.
+3. Deploy. Open it on your phone and allow camera and mic.
 
----
+## Rough costs (Gemini paid tier, Nov 2026)
 
-**Making the world more accessible, one AI interaction at a time.** 🌍✨
+- **Live Guide**: list prices are about $0.005/min audio in, $0.018/min audio out and $0.002/min video in. The Live API re-bills the session context every turn, so expect roughly **$0.03–0.07 per minute** of real use. Context compression is enabled to keep this down. Watch mode costs more.
+- **Live Captions**: about $0.005/min.
+- **Snapshot**: fractions of a cent per photo.
+- **Sound Alerts**: free (on-device).
+
+Set a budget alert in Google Cloud billing before sharing the link.
+
+## Project structure
+
+```
+api/                 Vercel functions (thin wrappers)
+server/agents.js     Live agent definitions: prompts, tools, voice, models
+server/handlers.js   Token minting, vision proxy, access code, rate limit
+src/lib/liveAgent.js Live session: tokens, tool calls, resumption, reconnects
+src/lib/audio.js     16 kHz mic capture (AudioWorklet) + 24 kHz playback
+src/lib/soundClassifier.js  YAMNet sound recognition
+src/components/      LiveGuide, SnapshotAssist, LiveCaptions, SoundAlerts
+public/worklets/     PCM capture worklet
+```
+
+## Safety note
+
+Navya is an aid. It doesn't replace a white cane, a guide dog, a sighted guide or a smoke alarm. The model can be wrong, and the app says so.
+
+## Creator
+
+Nungo Tshidzumba
