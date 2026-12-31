@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Database, Eye, EyeOff, Gauge, Info, KeyRound, RotateCcw, Sun } from 'lucide-react'
+import { Database, Eye, EyeOff, Gauge, Info, KeyRound, RotateCcw, SunMoon } from 'lucide-react'
 import { getAccessCode, setAccessCode } from '../lib/api'
 import {
   loadLastSessionBytes,
@@ -10,6 +10,12 @@ import {
   saveTheme,
 } from '../lib/preferences'
 import Switch from './Switch'
+
+const THEME_OPTIONS = [
+  { value: 'system', label: 'Match my phone' },
+  { value: 'dark', label: 'Dark' },
+  { value: 'light', label: 'Light' },
+]
 
 function SettingRow({ icon: Icon, title, description, children }) {
   return (
@@ -47,11 +53,11 @@ export default function Settings({ theme, onThemeChange, onReplayWelcome }) {
     setAnnouncement(`Quick Look speech speed ${rate.toFixed(1)}`)
   }
 
-  const changeTheme = (enabled) => {
-    const next = enabled ? 'light' : 'dark'
+  const changeTheme = (next) => {
     saveTheme(next)
     onThemeChange(next)
-    setAnnouncement(`${enabled ? 'Light' : 'Dark'} theme on`)
+    const label = THEME_OPTIONS.find((option) => option.value === next)?.label || 'Match my phone'
+    setAnnouncement(`Theme set to ${label}`)
   }
 
   const saveCode = () => {
@@ -110,8 +116,21 @@ export default function Settings({ theme, onThemeChange, onReplayWelcome }) {
         <button type="button" onClick={saveCode} className="secondary-button w-full">Save access code</button>
       </SettingRow>
 
-      <SettingRow icon={Sun} title="Light theme" description="Use dark text on an off-white background.">
-        <Switch checked={theme === 'light'} onChange={changeTheme} label="Light theme" />
+      <SettingRow icon={SunMoon} title="Theme" description="Choose a theme or follow your phone.">
+        <div className="theme-options" role="radiogroup" aria-label="Theme">
+          {THEME_OPTIONS.map((option) => (
+            <button
+              type="button"
+              role="radio"
+              aria-checked={theme === option.value}
+              key={option.value}
+              onClick={() => changeTheme(option.value)}
+              className="theme-option"
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
       </SettingRow>
 
       <SettingRow icon={RotateCcw} title="Welcome" description="Hear the introduction and safety note again.">

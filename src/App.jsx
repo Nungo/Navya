@@ -24,6 +24,10 @@ const MISSIONS = [
   { id: 'quick', title: 'Quick Look', description: 'Describe or read one picture', icon: Camera },
 ]
 
+function systemPrefersDark() {
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
+}
+
 function Welcome({ accessRequired, checkingServer, onDone }) {
   const [code, setCode] = useState(getAccessCode)
 
@@ -128,11 +132,13 @@ function TopBar({ screen, onBack, onSettings }) {
 
 export default function App() {
   const [screen, setScreen] = useState(() => (hasSeenWelcome() ? 'home' : 'welcome'))
-  const [theme, setTheme] = useState(loadTheme)
+  const [themePreference, setThemePreference] = useState(loadTheme)
+  const [systemDark, setSystemDark] = useState(systemPrefersDark)
   const [serverInfo, setServerInfo] = useState(null)
   const [flash, setFlash] = useState(null)
   const [immersive, setImmersive] = useState(false)
   const [announcement, setAnnouncement] = useState(SCREENS[screen])
+  const resolvedTheme = themePreference === 'system' ? (systemDark ? 'dark' : 'light') : themePreference
 
   useEffect(() => {
     onFlash((level) => {
@@ -141,6 +147,24 @@ export default function App() {
     })
     getHealth().then((health) => setServerInfo(health || { ok: false }))
   }, [])
+
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-color-scheme: dark)')
+    const update = (event) => setSystemDark(event.matches)
+    query.addEventListener?.('change', update)
+    query.addListener?.(update)
+    return () => {
+      query.removeEventListener?.('change', update)
+      query.removeListener?.(update)
+    }
+  }, [])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme
+    document.documentElement.style.colorScheme = resolvedTheme
+    const meta = document.querySelector('meta[name="theme-color"]')
+    if (meta) meta.content = resolvedTheme === 'dark' ? '#0B1324' : '#E6F1FB'
+  }, [resolvedTheme])
 
   useEffect(() => {
     let attempts = 0
@@ -184,11 +208,17 @@ export default function App() {
     grocery: <GroceryMission onNeedAccess={needAccess} onImmersiveChange={setImmersive} />,
     place: <PlaceMission onNeedAccess={needAccess} onImmersiveChange={setImmersive} />,
     quick: <SnapshotAssist onNeedAccess={needAccess} />,
-    settings: <Settings theme={theme} onThemeChange={setTheme} onReplayWelcome={replayWelcome} />,
+    settings: (
+      <Settings
+        theme={themePreference}
+        onThemeChange={setThemePreference}
+        onReplayWelcome={replayWelcome}
+      />
+    ),
   }
 
   return (
-    <div className="app-shell" data-theme={theme}>
+    <div className="app-shell" data-theme={resolvedTheme}>
       {flash && (
         <div
           className="fixed inset-0 z-50 pointer-events-none opacity-50"

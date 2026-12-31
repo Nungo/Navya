@@ -6,7 +6,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Navya</title>
     <meta name="description" content="A South African errand companion for blind and low-vision people" />
-    <meta name="theme-color" content="#0B1324" />
+    <meta id="theme-color" name="theme-color" content="#0B1324" />
+    <script>
+      (() => {
+        try {
+          const stored = localStorage.getItem('navya_theme')
+          const saved = stored === 'dark' || stored === 'light' || stored === 'system' ? stored : 'system'
+          const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+          const resolved = saved === 'dark' || (saved === 'system' && prefersDark) ? 'dark' : 'light'
+          document.documentElement.dataset.theme = resolved
+          document.documentElement.style.colorScheme = resolved
+          document.getElementById('theme-color').content = resolved === 'dark' ? '#0B1324' : '#E6F1FB'
+        } catch {
+          document.documentElement.dataset.theme = 'dark'
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

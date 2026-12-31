@@ -31,8 +31,12 @@ export function loadSpeechRate() {
 }
 export const saveSpeechRate = (rate) => write(KEYS.speechRate, rate)
 
-export const loadTheme = () => (read(KEYS.theme) === 'light' ? 'light' : 'dark')
-export const saveTheme = (theme) => write(KEYS.theme, theme === 'light' ? 'light' : 'dark')
+export function loadTheme() {
+  const value = read(KEYS.theme, 'system')
+  return value === 'dark' || value === 'light' || value === 'system' ? value : 'system'
+}
+export const saveTheme = (theme) =>
+  write(KEYS.theme, theme === 'dark' || theme === 'light' ? theme : 'system')
 
 export const hasSeenWelcome = () => read(KEYS.welcomeSeen) === 'true'
 export const markWelcomeSeen = () => write(KEYS.welcomeSeen, true)
