@@ -5,7 +5,7 @@ import { AudioClassifier, FilesetResolver } from '@mediapipe/tasks-audio'
 // Replaces the old volume-threshold heuristics that labelled almost anything
 // as "sound detected".
 
-const WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio@1.2.3/wasm'
+const WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio@1.5.0/wasm'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite'
 
 // Map YAMNet labels to what matters for a Deaf / hard-of-hearing user.
