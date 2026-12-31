@@ -192,8 +192,8 @@ export default function SnapshotAssist({ onNeedAccess }) {
           <SwitchCamera className="w-6 h-6" aria-hidden="true" />
         </button>
         {loading && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70 text-white" role="status">
-            <Loader2 className="w-10 h-10 animate-spin" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#0B1324]/80 text-[#F1EEE8]" role="status">
+            <Loader2 className="w-10 h-10 animate-spin" style={{ color: 'var(--muted)' }} aria-hidden="true" />
             <span className="text-xl font-bold">{loading}</span>
           </div>
         )}

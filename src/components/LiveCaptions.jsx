@@ -140,7 +140,7 @@ export default function LiveCaptions({ onNeedAccess }) {
       <div className="mb-4 glass rounded-2xl border border-white/10 p-5 min-h-[45vh] max-h-[60vh] overflow-y-auto" aria-live="polite">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
-            {status === 'live' && <span className="w-3 h-3 rounded-full bg-red-500 animate-pulse" />}
+            {status === 'live' && <span className="w-3 h-3 rounded-full bg-[var(--live)] animate-pulse" />}
             {(status === 'connecting' || status === 'reconnecting') && <Loader2 className="w-4 h-4 animate-spin" />}
             <h2 className="text-xl font-bold">Live Captions</h2>
           </div>
@@ -154,7 +154,7 @@ export default function LiveCaptions({ onNeedAccess }) {
         </div>
 
         {captions.length === 0 && !interim && !active && (
-          <div className="text-center py-12 text-gray-400">
+          <div className="text-center py-12 text-[var(--muted)]">
             <FileText className="w-12 h-12 mx-auto mb-3 opacity-50" />
             <p>Start captions and put your phone near whoever is talking.</p>
           </div>
@@ -163,23 +163,23 @@ export default function LiveCaptions({ onNeedAccess }) {
         <div className="space-y-3">
           {captions.map((c) => (
             <div key={c.id} className="glass-active p-3 rounded-lg border border-white/10">
-              <div className="text-xs text-gray-400 mb-1">{c.time}</div>
+              <div className="text-xs text-[var(--muted)] mb-1">{c.time}</div>
               <p className={`${SIZES[size]} leading-snug`}>{c.text}</p>
             </div>
           ))}
           {interim && (
             <div className="p-3 rounded-lg border border-white/30">
-              <div className="text-xs text-gray-400 mb-1">Now</div>
-              <p className={`${SIZES[size]} leading-snug text-gray-300`}>{interim}</p>
+              <div className="text-xs text-[var(--muted)] mb-1">Now</div>
+              <p className={`${SIZES[size]} leading-snug text-[var(--muted)]`}>{interim}</p>
             </div>
           )}
           <div ref={endRef} />
         </div>
       </div>
 
-      {engine && active && <p className="text-xs text-gray-500 mb-3">Using {engine}</p>}
+      {engine && active && <p className="text-xs text-[var(--muted)] mb-3">Using {engine}</p>}
       {error && (
-        <div className="mb-3 p-3 rounded-xl border border-yellow-500/40 bg-yellow-500/10 text-sm" role="alert">
+        <div className="mb-3 p-3 rounded-xl border border-[var(--live)] bg-[var(--surface)] text-sm" role="alert">
           {error}
         </div>
       )}
@@ -195,7 +195,7 @@ export default function LiveCaptions({ onNeedAccess }) {
         ) : (
           <button
             onClick={stop}
-            className="w-full glass-button py-5 rounded-xl font-semibold text-lg border border-red-500/50 flex items-center justify-center gap-2"
+            className="w-full glass-button py-5 rounded-xl font-semibold text-lg border border-[var(--danger)] flex items-center justify-center gap-2"
           >
             <MicOff className="w-5 h-5" /> Stop captions
           </button>

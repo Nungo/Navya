@@ -316,7 +316,7 @@ export default function LiveGuide({
       <div className="sr-only" aria-live="assertive" aria-atomic="true">{hazard}</div>
 
       <header className="live-session-header pr-24">
-        <MissionIcon className="w-7 h-7 mb-2" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+        <MissionIcon className="w-7 h-7 mb-2" style={{ color: 'var(--text)' }} aria-hidden="true" />
         <h1 id="live-title" ref={titleRef} tabIndex="-1" className="text-3xl mb-3">{missionName}</h1>
         <div className="status-pill" role="status" aria-live="polite">
           <span className="status-dot" aria-hidden="true" />

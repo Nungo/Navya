@@ -15,7 +15,7 @@ function SettingRow({ icon: Icon, title, description, children }) {
   return (
     <div className="py-6 flex flex-col gap-4 border-b" style={{ borderColor: 'var(--line)' }}>
       <div className="flex gap-4">
-        <Icon className="w-7 h-7 shrink-0 mt-1" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+        <Icon className="w-7 h-7 shrink-0 mt-1" style={{ color: 'var(--muted)' }} aria-hidden="true" />
         <div className="min-w-0">
           <h2 className="text-xl mb-1">{title}</h2>
           <p className="muted mb-0">{description}</p>
@@ -119,7 +119,7 @@ export default function Settings({ theme, onThemeChange, onReplayWelcome }) {
       </SettingRow>
 
       <div className="py-6 flex gap-4">
-        <Info className="w-7 h-7 shrink-0 mt-1" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+        <Info className="w-7 h-7 shrink-0 mt-1" style={{ color: 'var(--muted)' }} aria-hidden="true" />
         <div>
           <h2 className="text-xl mb-2">About Navya</h2>
           <p className="mb-2">Navya supports independent errands in South Africa.</p>

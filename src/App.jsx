@@ -192,7 +192,7 @@ export default function App() {
       {flash && (
         <div
           className="fixed inset-0 z-50 pointer-events-none opacity-50"
-          style={{ background: flash === 'urgent' ? 'var(--danger)' : 'var(--accent)' }}
+          style={{ background: flash === 'urgent' ? 'var(--danger)' : 'var(--live)' }}
           aria-hidden="true"
         />
       )}
@@ -215,7 +215,7 @@ export default function App() {
           <Suspense
             fallback={
               <div className="screen flex items-center justify-center gap-3" role="status" aria-live="polite">
-                <Loader2 className="w-7 h-7 animate-spin" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                <Loader2 className="w-7 h-7 animate-spin" style={{ color: 'var(--muted)' }} aria-hidden="true" />
                 <span>Opening {SCREENS[screen]}</span>
               </div>
             }

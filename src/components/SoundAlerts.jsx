@@ -9,9 +9,9 @@ import { alertUser } from '../lib/feedback'
 const ICONS = { AlertTriangle, Baby, Bell, Car, Coffee, Dog, Droplets, HandMetal, MessageCircle, Phone, Smile, Volume2 }
 
 const URGENCY_STYLE = {
-  urgent: 'border-red-500 bg-red-500/20',
-  attention: 'border-yellow-500 bg-yellow-500/20',
-  info: 'border-blue-500 bg-blue-500/20',
+  urgent: 'border-[var(--danger)] bg-[var(--surface)]',
+  attention: 'border-[var(--live)] bg-[var(--surface)]',
+  info: 'border-[var(--line)] bg-[var(--surface)]',
 }
 
 export default function SoundAlerts() {
@@ -62,18 +62,18 @@ export default function SoundAlerts() {
     <div>
       <div className="mb-4 glass rounded-2xl border border-white/10 p-5 min-h-[45vh] max-h-[60vh] overflow-y-auto">
         <div className="flex items-center gap-2 mb-3">
-          {state === 'listening' && <span className="w-3 h-3 rounded-full bg-green-500 animate-pulse" />}
+          {state === 'listening' && <span className="w-3 h-3 rounded-full bg-[var(--live)] animate-pulse" />}
           <h2 className="text-xl font-bold">Sound alerts</h2>
         </div>
 
         {state === 'listening' && (
           <div className="mb-4 h-2 rounded-full bg-white/10 overflow-hidden" aria-hidden="true">
-            <div className="h-full bg-green-500 transition-all" style={{ width: `${level}%` }} />
+            <div className="h-full bg-[var(--live)] transition-all" style={{ width: `${level}%` }} />
           </div>
         )}
 
         {events.length === 0 && (
-          <div className="text-center py-10 text-gray-400">
+          <div className="text-center py-10 text-[var(--muted)]">
             <Volume className={`w-12 h-12 mx-auto mb-3 opacity-50 ${state === 'listening' ? 'animate-pulse' : ''}`} />
             <p>
               {state === 'listening'
@@ -92,7 +92,7 @@ export default function SoundAlerts() {
                   <Icon className="w-8 h-8 shrink-0" />
                   <div>
                     <p className="font-bold text-lg">{e.label}</p>
-                    <p className="text-xs text-gray-300">
+                    <p className="text-xs text-[var(--muted)]">
                       {e.time} · {e.confidence}% sure · heard as “{e.raw}”
                     </p>
                   </div>
@@ -104,12 +104,12 @@ export default function SoundAlerts() {
       </div>
 
       {error && (
-        <div className="mb-3 p-3 rounded-xl border border-red-500/40 bg-red-500/10 text-sm" role="alert">
+        <div className="mb-3 p-3 rounded-xl border border-[var(--danger)] bg-[var(--surface)] text-sm" role="alert">
           {error}
         </div>
       )}
 
-      <label className="flex items-center gap-3 mb-3 text-sm text-gray-300">
+      <label className="flex items-center gap-3 mb-3 text-sm text-[var(--muted)]">
         <input type="checkbox" checked={showSpeech} onChange={(e) => setShowSpeech(e.target.checked)} className="w-5 h-5" disabled={state === 'listening'} />
         Also show when people are talking or laughing
       </label>
@@ -127,7 +127,7 @@ export default function SoundAlerts() {
         ) : (
           <button
             onClick={stop}
-            className="w-full glass-button py-5 rounded-xl font-semibold text-lg border border-red-500/50 flex items-center justify-center gap-2"
+            className="w-full glass-button py-5 rounded-xl font-semibold text-lg border border-[var(--danger)] flex items-center justify-center gap-2"
           >
             <MicOff className="w-5 h-5" /> Stop listening
           </button>
@@ -144,7 +144,7 @@ export default function SoundAlerts() {
         )}
       </div>
 
-      <p className="mt-4 text-xs text-gray-500">
+      <p className="mt-4 text-xs text-[var(--muted)]">
         Runs fully on your phone with Google's YAMNet model, so it's free and audio never leaves the device. Don't rely on it as your only smoke alarm warning.
       </p>
     </div>
