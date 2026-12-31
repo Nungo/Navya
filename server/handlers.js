@@ -3,6 +3,8 @@ import { buildAgent } from './agents.js'
 
 // ---------- shared helpers ----------
 
+const GEMINI_TIMEOUT_MS = 25_000
+
 export class HttpError extends Error {
   constructor(status, message) {
     super(message)
@@ -14,6 +16,19 @@ function getApiKey(env) {
   const key = env.GEMINI_API_KEY
   if (!key) throw new HttpError(500, 'GEMINI_API_KEY is not set on the server. Add it to .env (local) or your Vercel project env.')
   return key
+}
+
+function reportGeminiError(operation, model, err) {
+  const message = err?.message || String(err)
+  const timedOut =
+    err?.name === 'AbortError' ||
+    err?.code === 'ETIMEDOUT' ||
+    err?.code === 'ECONNABORTED' ||
+    /timed out|timeout/i.test(message)
+  const status = timedOut ? 504 : err?.status || err?.response?.status || 500
+  console.error(`[gemini:${operation}] model=${model} status=${status} message=${message}`)
+  if (timedOut) return new HttpError(504, 'Gemini timed out after 25 seconds. Please try again.')
+  return err
 }
 
 // Optional shared passcode so strangers can't spend your API credits.
@@ -48,20 +63,28 @@ export async function createLiveToken(env, body = {}) {
   if (!agent) throw new HttpError(400, `Unknown agent "${body.agent}"`)
 
   const apiVersion = env.GEMINI_LIVE_API_VERSION || 'v1alpha'
-  const ai = new GoogleGenAI({ apiKey: getApiKey(env), httpOptions: { apiVersion } })
+  const ai = new GoogleGenAI({
+    apiKey: getApiKey(env),
+    httpOptions: { apiVersion, timeout: GEMINI_TIMEOUT_MS },
+  })
 
   const sessionMinutes = Number(env.NAVYA_SESSION_MINUTES || 30)
   const now = Date.now()
-  const token = await ai.authTokens.create({
-    config: {
-      uses: 1,
-      expireTime: new Date(now + sessionMinutes * 60_000).toISOString(),
-      newSessionExpireTime: new Date(now + 60_000).toISOString(),
-      liveConnectConstraints: { model: agent.model, config: agent.config },
-      // Lock exactly the fields we set (prompt, tools, voice, model...).
-      lockAdditionalFields: [],
-    },
-  })
+  let token
+  try {
+    token = await ai.authTokens.create({
+      config: {
+        uses: 1,
+        expireTime: new Date(now + sessionMinutes * 60_000).toISOString(),
+        newSessionExpireTime: new Date(now + 60_000).toISOString(),
+        liveConnectConstraints: { model: agent.model, config: agent.config },
+        // Lock exactly the fields we set (prompt, tools, voice, model...).
+        lockAdditionalFields: [],
+      },
+    })
+  } catch (err) {
+    throw reportGeminiError('authTokens.create', agent.model, err)
+  }
 
   return {
     token: token.name,
@@ -118,17 +141,26 @@ export async function analyzeImage(env, body = {}) {
   }
   if (question) prompt += `\n\nUser's question: ${String(question).slice(0, 500)}`
 
-  const ai = new GoogleGenAI({ apiKey: getApiKey(env) })
-  const result = await ai.models.generateContent({
-    model: env.GEMINI_VISION_MODEL || 'gemini-3.5-flash',
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data: image } }],
-      },
-    ],
-    config: { temperature: task === 'text' ? 0.1 : 0.3 },
+  const model = env.GEMINI_VISION_MODEL || 'gemini-3.5-flash'
+  const ai = new GoogleGenAI({
+    apiKey: getApiKey(env),
+    httpOptions: { timeout: GEMINI_TIMEOUT_MS },
   })
+  let result
+  try {
+    result = await ai.models.generateContent({
+      model,
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data: image } }],
+        },
+      ],
+      config: { temperature: task === 'text' ? 0.1 : 0.3 },
+    })
+  } catch (err) {
+    throw reportGeminiError('generateContent', model, err)
+  }
 
   const text = result.text?.trim()
   if (!text) throw new HttpError(502, 'The model returned an empty answer, try again')
