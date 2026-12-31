@@ -19,24 +19,9 @@ const SCREENS = {
 }
 
 const MISSIONS = [
-  {
-    id: 'grocery',
-    title: 'Grocery Run',
-    description: 'Shop with a live guide',
-    icon: ShoppingBasket,
-  },
-  {
-    id: 'place',
-    title: 'Find a Place',
-    description: 'Get to a shop, gate or platform',
-    icon: MapPin,
-  },
-  {
-    id: 'quick',
-    title: 'Quick Look',
-    description: 'Describe or read one picture',
-    icon: Camera,
-  },
+  { id: 'grocery', title: 'Grocery Run', description: 'Shop with a live guide', icon: ShoppingBasket },
+  { id: 'place', title: 'Find a Place', description: 'Get to a shop, gate or platform', icon: MapPin },
+  { id: 'quick', title: 'Quick Look', description: 'Describe or read one picture', icon: Camera },
 ]
 
 function Welcome({ accessRequired, checkingServer, onDone }) {
@@ -121,21 +106,21 @@ function Home({ serverInfo, onChoose }) {
 }
 
 function TopBar({ screen, onBack, onSettings }) {
+  const innerScreen = screen !== 'home'
   return (
     <header className="topbar">
-      {screen === 'home' ? (
+      <div className="flex items-center gap-3 min-w-0">
+        {innerScreen && (
+          <button type="button" onClick={onBack} className="icon-button" aria-label={`Back from ${SCREENS[screen]}`}>
+            <ArrowLeft className="w-6 h-6" aria-hidden="true" />
+          </button>
+        )}
         <span className="wordmark">Navya</span>
-      ) : (
-        <button type="button" onClick={onBack} className="icon-button" aria-label={`Back from ${SCREENS[screen]}`}>
-          <ArrowLeft className="w-6 h-6" aria-hidden="true" />
-        </button>
-      )}
-      {screen === 'home' ? (
+      </div>
+      {screen === 'home' && (
         <button type="button" onClick={onSettings} className="icon-button" aria-label="Open settings">
           <SettingsIcon className="w-6 h-6" aria-hidden="true" />
         </button>
-      ) : (
-        <span className="wordmark text-xl" aria-hidden="true">Navya</span>
       )}
     </header>
   )

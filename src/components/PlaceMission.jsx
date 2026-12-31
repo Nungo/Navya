@@ -79,6 +79,7 @@ export default function PlaceMission({ onNeedAccess, onImmersiveChange }) {
   const context = brief
     ? `Venue: ${brief.venue}\nDestination: ${brief.destination}\nSearch-grounded orientation brief: ${brief.text}`
     : ''
+  const fieldsComplete = Boolean(venue.trim() && destination.trim())
 
   return (
     <div className={sessionOpen ? '' : 'screen'}>
@@ -146,12 +147,16 @@ export default function PlaceMission({ onNeedAccess, onImmersiveChange }) {
             <div className="sticky-action">
               <button
                 type="submit"
-                disabled={loading || !venue.trim() || !destination.trim()}
+                disabled={loading || !fieldsComplete}
                 className="primary-button w-full"
+                aria-describedby={!fieldsComplete ? 'brief-fields-hint' : undefined}
               >
                 {loading && <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />}
                 {loading ? 'Getting brief…' : 'Get directions brief'}
               </button>
+              {!fieldsComplete && (
+                <p id="brief-fields-hint" className="disabled-hint">Fill in both fields</p>
+              )}
             </div>
           </form>
         </section>

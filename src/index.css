@@ -8,6 +8,7 @@
   --bg: #0b0b0c;
   --surface: #171719;
   --surface-strong: #222225;
+  --disabled-bg: #29292c;
   --text: #f5f3ee;
   --muted: #9a9a9f;
   --accent: #ffc53d;
@@ -22,6 +23,7 @@
   --bg: #f5f3ee;
   --surface: #ffffff;
   --surface-strong: #e5e2da;
+  --disabled-bg: #d4d1ca;
   --text: #0b0b0c;
   --muted: #525256;
   --accent: #ffc53d;
@@ -86,12 +88,17 @@
 
   button:disabled {
     cursor: not-allowed;
-    opacity: 0.46;
   }
 
   :focus-visible {
     outline: 4px solid var(--accent);
     outline-offset: 4px;
+  }
+
+  h1[tabindex="-1"]:focus,
+  h2[tabindex="-1"]:focus,
+  h3[tabindex="-1"]:focus {
+    outline: none;
   }
 
   h1,
@@ -208,14 +215,34 @@
     color: var(--accent-text);
   }
 
+  .primary-button:disabled {
+    background: var(--disabled-bg);
+    color: var(--muted);
+    opacity: 1;
+  }
+
   .secondary-button {
     background: var(--surface-strong);
     color: var(--text);
   }
 
+  .secondary-button:disabled,
+  .icon-button:disabled,
+  .chip:disabled,
+  .switch-control:disabled {
+    opacity: 0.48;
+  }
+
   .danger-button {
     background: var(--danger);
     color: var(--danger-text);
+  }
+
+  .disabled-hint {
+    margin: 8px 0 0;
+    color: var(--muted);
+    font-size: 16px;
+    text-align: center;
   }
 
   .mission-tile {
@@ -300,8 +327,61 @@
     background: var(--accent);
   }
 
+  .switch-control {
+    width: 132px;
+    min-width: 132px;
+    min-height: 56px;
+    padding: 8px 10px 8px 14px;
+    border: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: transparent;
+    color: var(--text);
+  }
+
+  .switch-state {
+    min-width: 28px;
+    font-size: 17px;
+    font-weight: 700;
+    text-align: right;
+  }
+
+  .switch-track {
+    width: 58px;
+    height: 34px;
+    padding: 4px;
+    border: 2px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface-strong);
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    transition: background 160ms ease, border-color 160ms ease;
+  }
+
+  .switch-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    background: var(--muted);
+    transform: translateX(0);
+    transition: transform 160ms ease, background 160ms ease;
+  }
+
+  .switch-control[aria-checked="true"] .switch-track {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+
+  .switch-control[aria-checked="true"] .switch-thumb {
+    background: var(--accent-text);
+    transform: translateX(24px);
+  }
+
   .voice-orb {
-    width: min(54vw, 230px);
+    width: min(48vw, 220px);
     aspect-ratio: 1;
     border: 10px solid var(--accent);
     border-radius: 999px;
@@ -324,6 +404,35 @@
     font-size: 17px;
     font-weight: 700;
     white-space: normal;
+  }
+
+  .live-session-layout {
+    position: relative;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    padding-bottom: 0;
+  }
+
+  .live-session-header {
+    min-height: 130px;
+  }
+
+  .live-session-scroll {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 4px 16px;
+  }
+
+  .live-controls {
+    position: relative;
+    z-index: 30;
+    padding: 12px 4px max(16px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: var(--bg);
   }
 
   .sheet-backdrop {
@@ -454,14 +563,22 @@
     width: 44px;
     height: 44px;
   }
+
+  .live-session-header {
+    min-height: 122px;
+  }
+
+  .voice-orb {
+    width: min(44vw, 170px);
+  }
 }
 
 @media (orientation: landscape) and (max-height: 540px) {
   .screen,
   .screen-wide {
     min-height: auto;
-    padding-top: 16px;
-    padding-bottom: 16px;
+    padding-top: 12px;
+    padding-bottom: 12px;
   }
 
   .camera-stage,
@@ -469,8 +586,27 @@
     min-height: 58dvh;
   }
 
+  .live-session-layout {
+    height: 100dvh;
+    min-height: 0;
+    padding-bottom: 0;
+  }
+
+  .live-session-header {
+    min-height: 102px;
+  }
+
   .voice-orb {
-    width: min(28vw, 160px);
+    width: min(24vw, 132px);
+  }
+
+  .live-session-scroll .text-2xl {
+    font-size: 1.25rem;
+  }
+
+  .live-controls {
+    padding-top: 8px;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
   }
 }
 

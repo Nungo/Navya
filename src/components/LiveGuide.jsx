@@ -15,6 +15,7 @@ import { MicStream, PcmPlayer } from '../lib/audio'
 import { openCamera, closeCamera, captureJpeg } from '../lib/camera'
 import { alertUser } from '../lib/feedback'
 import { loadLowData, saveLastSessionBytes } from '../lib/preferences'
+import Switch from './Switch'
 
 const QUICK_ACTIONS = {
   grocery: [
@@ -84,8 +85,7 @@ export default function LiveGuide({
   const MissionIcon = mission === 'grocery' ? ShoppingBasket : MapPin
 
   useEffect(() => {
-    if (!sessionOpen) return
-    titleRef.current?.focus({ preventScroll: true })
+    if (sessionOpen) titleRef.current?.focus({ preventScroll: true })
   }, [sessionOpen])
 
   const appendLine = (who, chunk) => {
@@ -279,8 +279,7 @@ export default function LiveGuide({
     setAnnouncement(next ? 'Microphone muted' : 'Microphone on')
   }
 
-  const toggleWatch = async () => {
-    const next = !watch
+  const toggleWatch = async (next) => {
     setWatch(next)
     setAnnouncement(next ? 'Watch mode on' : 'Watch mode off')
     if (agentRef.current && status === 'live') {
@@ -312,18 +311,16 @@ export default function LiveGuide({
   }
 
   return (
-    <section className="screen-wide flex min-h-dvh flex-col" aria-labelledby="live-title">
+    <section className="screen-wide live-session-layout" aria-labelledby="live-title">
       <div className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</div>
       <div className="sr-only" aria-live="assertive" aria-atomic="true">{hazard}</div>
 
-      <header className="flex items-start justify-between gap-4 pr-24">
-        <div className="min-w-0">
-          <MissionIcon className="w-7 h-7 mb-2" style={{ color: 'var(--accent)' }} aria-hidden="true" />
-          <h1 id="live-title" ref={titleRef} tabIndex="-1" className="text-3xl mb-3">{missionName}</h1>
-          <div className="status-pill" role="status" aria-live="polite">
-            <span className="status-dot" aria-hidden="true" />
-            {STATUS_LABELS[status] || 'Connecting'}
-          </div>
+      <header className="live-session-header pr-24">
+        <MissionIcon className="w-7 h-7 mb-2" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+        <h1 id="live-title" ref={titleRef} tabIndex="-1" className="text-3xl mb-3">{missionName}</h1>
+        <div className="status-pill" role="status" aria-live="polite">
+          <span className="status-dot" aria-hidden="true" />
+          {STATUS_LABELS[status] || 'Connecting'}
         </div>
       </header>
 
@@ -353,63 +350,65 @@ export default function LiveGuide({
         </button>
       </div>
 
-      <div className="flex flex-1 flex-col items-center justify-center text-center py-10 px-2">
-        <div className={`voice-orb ${speaking ? 'speaking' : ''}`} aria-hidden="true" />
-        <p className="mt-8 mb-2 font-bold text-xl">{speaking ? 'Navya is speaking' : active ? 'Listening' : 'Paused'}</p>
-        <p className="text-2xl font-bold leading-snug max-w-xl mb-0" aria-live="polite">{latestSentence}</p>
-      </div>
-
-      {error && (
-        <div className="notice-banner error-banner !w-full !mx-0" role="alert" aria-live="assertive">
-          {error}
-          <button type="button" onClick={start} className="secondary-button w-full mt-4">Try again</button>
+      <div className="live-session-scroll">
+        <div className="flex flex-col items-center justify-center text-center py-8 px-2">
+          <div className={`voice-orb ${speaking ? 'speaking' : ''}`} aria-hidden="true" />
+          <p className="mt-7 mb-2 font-bold text-xl">{speaking ? 'Navya is speaking' : active ? 'Listening' : 'Paused'}</p>
+          <p className="text-2xl font-bold leading-snug max-w-xl mb-0" aria-live="polite">{latestSentence}</p>
         </div>
-      )}
 
-      <div className="flex flex-wrap justify-center gap-3 mb-4" aria-label="Quick actions">
-        {QUICK_ACTIONS[mission].map((action) => (
-          <button
-            type="button"
-            key={action.label}
-            onClick={() => ask(action.text)}
-            disabled={status !== 'live'}
-            className="chip"
-          >
-            {action.label}
-          </button>
-        ))}
-        {mission === 'grocery' && (
-          <button type="button" onClick={() => setShowList(true)} className="chip flex items-center gap-2">
-            <List className="w-5 h-5" aria-hidden="true" /> List
-          </button>
+        {error && (
+          <div className="notice-banner error-banner !w-full !mx-0" role="alert" aria-live="assertive">
+            {error}
+            <button type="button" onClick={start} className="secondary-button w-full mt-4">Try again</button>
+          </div>
+        )}
+
+        <div className="flex flex-wrap justify-center gap-3 mb-4" aria-label="Quick actions">
+          {QUICK_ACTIONS[mission].map((action) => (
+            <button
+              type="button"
+              key={action.label}
+              onClick={() => ask(action.text)}
+              disabled={status !== 'live'}
+              className="chip"
+            >
+              {action.label}
+            </button>
+          ))}
+          {mission === 'grocery' && (
+            <button type="button" onClick={() => setShowList(true)} className="chip flex items-center gap-2">
+              <List className="w-5 h-5" aria-hidden="true" /> List
+            </button>
+          )}
+        </div>
+
+        {log.length > 0 && (
+          <details className="surface px-4 mb-4">
+            <summary>Conversation</summary>
+            <div className="max-h-64 overflow-y-auto pb-4 space-y-3">
+              {log.map((line) => (
+                <p key={line.id} className="mb-0">
+                  <strong>{line.who === 'user' ? 'You: ' : 'Navya: '}</strong>{line.text}
+                </p>
+              ))}
+            </div>
+          </details>
         )}
       </div>
 
-      {log.length > 0 && (
-        <details className="surface px-4 mb-4">
-          <summary>Conversation</summary>
-          <div className="max-h-64 overflow-y-auto pb-4 space-y-3">
-            {log.map((line) => (
-              <p key={line.id} className="mb-0">
-                <strong>{line.who === 'user' ? 'You: ' : 'Navya: '}</strong>{line.text}
-              </p>
-            ))}
-          </div>
-        </details>
-      )}
-
-      <div className="sticky-action">
-        <label className="flex min-h-14 items-center justify-center gap-3 mb-3">
-          <Footprints className="w-5 h-5" aria-hidden="true" />
-          <span className="font-bold">Watch mode</span>
-          <input
-            type="checkbox"
+      <footer className="live-controls">
+        <div className="flex min-h-14 items-center justify-between gap-3 mb-3">
+          <span className="flex items-center gap-2 font-bold">
+            <Footprints className="w-5 h-5" aria-hidden="true" /> Watch mode
+          </span>
+          <Switch
             checked={watch}
             onChange={toggleWatch}
+            label="Watch mode"
             disabled={status !== 'live'}
-            className="h-7 w-7"
           />
-        </label>
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <button type="button" onClick={toggleMute} className="secondary-button" aria-pressed={muted}>
             {muted ? <MicOff className="w-6 h-6" aria-hidden="true" /> : <Mic className="w-6 h-6" aria-hidden="true" />}
@@ -419,7 +418,7 @@ export default function LiveGuide({
             <Square className="w-6 h-6" aria-hidden="true" /> End
           </button>
         </div>
-      </div>
+      </footer>
 
       {showList && (
         <div className="sheet-backdrop" role="presentation" onMouseDown={() => setShowList(false)}>

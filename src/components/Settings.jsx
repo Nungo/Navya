@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Database, Gauge, Info, KeyRound, RotateCcw, Sun } from 'lucide-react'
+import { Database, Eye, EyeOff, Gauge, Info, KeyRound, RotateCcw, Sun } from 'lucide-react'
 import { getAccessCode, setAccessCode } from '../lib/api'
 import {
   loadLastSessionBytes,
@@ -9,6 +9,7 @@ import {
   saveSpeechRate,
   saveTheme,
 } from '../lib/preferences'
+import Switch from './Switch'
 
 function SettingRow({ icon: Icon, title, description, children }) {
   return (
@@ -29,6 +30,7 @@ export default function Settings({ theme, onThemeChange, onReplayWelcome }) {
   const [lowData, setLowDataState] = useState(loadLowData)
   const [speechRate, setSpeechRateState] = useState(loadSpeechRate)
   const [accessCode, setAccessCodeState] = useState(getAccessCode)
+  const [showAccessCode, setShowAccessCode] = useState(false)
   const [announcement, setAnnouncement] = useState('Settings ready')
   const sessionMegabytes = (loadLastSessionBytes() / 1_000_000).toFixed(2)
 
@@ -64,16 +66,7 @@ export default function Settings({ theme, onThemeChange, onReplayWelcome }) {
       <div className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</div>
 
       <SettingRow icon={Database} title="Low data mode" description="Uses smaller camera pictures less often.">
-        <label className="flex min-h-14 items-center justify-between gap-4">
-          <span className="font-bold">{lowData ? 'On' : 'Off'}</span>
-          <input
-            type="checkbox"
-            checked={lowData}
-            onChange={(event) => changeLowData(event.target.checked)}
-            className="h-7 w-7 shrink-0"
-            aria-label="Low data mode"
-          />
-        </label>
+        <Switch checked={lowData} onChange={changeLowData} label="Low data mode" />
         <p className="muted mb-0">Last live session sent about {sessionMegabytes} MB.</p>
       </SettingRow>
 
@@ -94,28 +87,31 @@ export default function Settings({ theme, onThemeChange, onReplayWelcome }) {
 
       <SettingRow icon={KeyRound} title="Access code" description="Use the code for your Navya server.">
         <label htmlFor="settings-access-code" className="sr-only">Server access code</label>
-        <input
-          id="settings-access-code"
-          type="password"
-          value={accessCode}
-          onChange={(event) => setAccessCodeState(event.target.value)}
-          className="field"
-          autoComplete="off"
-        />
+        <div className="flex gap-3">
+          <input
+            id="settings-access-code"
+            type={showAccessCode ? 'text' : 'password'}
+            value={accessCode}
+            onChange={(event) => setAccessCodeState(event.target.value)}
+            placeholder="Enter access code"
+            className="field min-w-0 flex-1"
+            autoComplete="off"
+          />
+          <button
+            type="button"
+            onClick={() => setShowAccessCode((visible) => !visible)}
+            className="icon-button"
+            aria-label={showAccessCode ? 'Hide access code' : 'Show access code'}
+            aria-pressed={showAccessCode}
+          >
+            {showAccessCode ? <EyeOff className="w-6 h-6" aria-hidden="true" /> : <Eye className="w-6 h-6" aria-hidden="true" />}
+          </button>
+        </div>
         <button type="button" onClick={saveCode} className="secondary-button w-full">Save access code</button>
       </SettingRow>
 
       <SettingRow icon={Sun} title="Light theme" description="Use dark text on an off-white background.">
-        <label className="flex min-h-14 items-center justify-between gap-4">
-          <span className="font-bold">{theme === 'light' ? 'On' : 'Off'}</span>
-          <input
-            type="checkbox"
-            checked={theme === 'light'}
-            onChange={(event) => changeTheme(event.target.checked)}
-            className="h-7 w-7 shrink-0"
-            aria-label="Light theme"
-          />
-        </label>
+        <Switch checked={theme === 'light'} onChange={changeTheme} label="Light theme" />
       </SettingRow>
 
       <SettingRow icon={RotateCcw} title="Welcome" description="Hear the introduction and safety note again.">
