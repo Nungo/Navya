@@ -1,103 +1,117 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { ArrowLeft, Camera, KeyRound, Loader2, MapPin, ShoppingBasket, X } from 'lucide-react'
+import { ArrowLeft, Camera, Loader2, MapPin, Settings as SettingsIcon, ShoppingBasket } from 'lucide-react'
 import { onFlash } from './lib/feedback'
-import { getHealth, getAccessCode, setAccessCode } from './lib/api'
+import { getAccessCode, getHealth, setAccessCode } from './lib/api'
+import { hasSeenWelcome, loadTheme, markWelcomeSeen, resetWelcome } from './lib/preferences'
 
 const GroceryMission = lazy(() => import('./components/GroceryMission'))
 const PlaceMission = lazy(() => import('./components/PlaceMission'))
 const SnapshotAssist = lazy(() => import('./components/SnapshotAssist'))
+const Settings = lazy(() => import('./components/Settings'))
 
-const FLASH = {
-  urgent: 'bg-red-500',
-  caution: 'bg-yellow-500',
-  attention: 'bg-yellow-500',
-  info: 'bg-blue-500',
-}
-
-const SCREEN_NAMES = {
+const SCREENS = {
+  welcome: 'Welcome',
   home: 'Home',
   grocery: 'Grocery Run',
   place: 'Find a Place',
   quick: 'Quick Look',
+  settings: 'Settings',
 }
 
-const HOME_CHOICES = [
+const MISSIONS = [
   {
     id: 'grocery',
     title: 'Grocery Run',
-    description: 'Build a shopping list, identify exact products and prices, and get live guidance in the store.',
+    description: 'Shop with a live guide',
     icon: ShoppingBasket,
   },
   {
     id: 'place',
     title: 'Find a Place',
-    description: 'Find a shop, platform, gate, office, or facility using a researched brief and live signs.',
+    description: 'Get to a shop, gate or platform',
     icon: MapPin,
   },
   {
     id: 'quick',
     title: 'Quick Look',
-    description: 'Take one picture for a short scene description or to read visible text.',
+    description: 'Describe or read one picture',
     icon: Camera,
   },
 ]
 
-function AccessDialog({ onClose }) {
-  const [code, setCode] = useState(getAccessCode())
-
-  const save = () => {
-    setAccessCode(code.trim())
-    onClose()
-  }
+function Welcome({ accessRequired, checkingServer, onDone }) {
+  const [code, setCode] = useState(getAccessCode)
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="access-title">
-      <div className="glass max-w-sm w-full rounded-2xl border border-white/25 p-6">
-        <div className="flex justify-between items-center gap-3 mb-3">
-          <h2 id="access-title" className="text-2xl font-bold flex items-center gap-2">
-            <KeyRound className="w-6 h-6" aria-hidden="true" /> Access code
-          </h2>
-          <button type="button" onClick={onClose} className="min-w-12 min-h-12 flex items-center justify-center rounded-lg" aria-label="Close access code dialog">
-            <X className="w-6 h-6" aria-hidden="true" />
-          </button>
+    <section className="screen flex min-h-dvh flex-col justify-between" aria-labelledby="welcome-title">
+      <div className="pt-8">
+        <p className="wordmark mb-10">Navya</p>
+        <h1 id="welcome-title" data-screen-title tabIndex="-1" className="mb-5">Welcome to Navya</h1>
+        <p className="text-xl mb-4">Navya helps with everyday errands.</p>
+        <p className="muted mb-8">It sees through your camera and speaks with you.</p>
+
+        <div className="surface p-5 mb-8">
+          <h2 className="text-xl mb-2">Stay in control</h2>
+          <p className="mb-0">Navya is an aid. Keep using your cane or guide dog.</p>
         </div>
-        <p className="text-gray-300 mb-4">Enter the shared code for this Navya server, if one is required.</p>
-        <label htmlFor="access-code" className="sr-only">Access code</label>
-        <input
-          id="access-code"
-          type="password"
-          value={code}
-          onChange={(event) => setCode(event.target.value)}
-          onKeyDown={(event) => event.key === 'Enter' && save()}
-          className="w-full px-4 py-4 text-lg glass rounded-xl border border-white/30 mb-4 outline-none focus:ring-4 focus:ring-blue-400"
-          autoFocus
-        />
-        <button type="button" onClick={save} className="w-full min-h-14 bg-white text-black rounded-xl font-bold text-lg">
-          Save access code
+
+        {accessRequired && (
+          <div>
+            <label htmlFor="welcome-access" className="block font-bold mb-2">Access code</label>
+            <input
+              id="welcome-access"
+              type="password"
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              className="field"
+              autoComplete="off"
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="sticky-action">
+        <button
+          type="button"
+          onClick={() => onDone(code)}
+          disabled={checkingServer || (accessRequired && !code.trim())}
+          className="primary-button w-full"
+        >
+          {checkingServer ? 'Checking server…' : 'Get started'}
         </button>
       </div>
-    </div>
+    </section>
   )
 }
 
-function Home({ onChoose }) {
+function Home({ serverInfo, onChoose }) {
   return (
-    <section aria-labelledby="home-title">
-      <h1 id="home-title" className="text-3xl md:text-4xl font-bold mb-2">What do you need help with?</h1>
-      <p className="text-lg text-gray-300 mb-6">Choose one errand. Navya speaks English by default.</p>
+    <section className="screen pt-4" aria-labelledby="home-title">
+      {serverInfo && !serverInfo.ok && (
+        <div className="notice-banner error-banner !w-full !mx-0" role="alert" aria-live="assertive">
+          Navya can&apos;t reach the server. Try again.
+        </div>
+      )}
+      {serverInfo?.ok && !serverInfo.hasApiKey && (
+        <div className="notice-banner !w-full !mx-0" role="alert" aria-live="assertive">
+          Navya needs a Gemini API key.
+        </div>
+      )}
+
+      <h1 id="home-title" data-screen-title tabIndex="-1" className="mb-8">What are we doing?</h1>
       <div className="space-y-4">
-        {HOME_CHOICES.map(({ id, title, description, icon: Icon }) => (
+        {MISSIONS.map(({ id, title, description, icon: Icon }) => (
           <button
             type="button"
             key={id}
             onClick={() => onChoose(id)}
-            aria-describedby={`${id}-description`}
-            className="w-full min-h-28 p-5 text-left rounded-2xl border-2 border-white/30 glass-button hover:border-white/60 focus:outline-none focus:ring-4 focus:ring-blue-400 flex items-start gap-4"
+            className="mission-tile"
+            aria-label={`${title}. ${description}.`}
           >
-            <Icon className="w-9 h-9 shrink-0 mt-1" aria-hidden="true" />
-            <span>
-              <span className="block text-2xl font-bold mb-1">{title}</span>
-              <span id={`${id}-description`} className="block text-base text-gray-200 leading-relaxed">{description}</span>
+            <Icon className="mission-icon" aria-hidden="true" />
+            <span className="min-w-0">
+              <span className="block text-2xl font-bold leading-tight mb-2">{title}</span>
+              <span className="block muted text-lg leading-snug">{description}</span>
             </span>
           </button>
         ))}
@@ -106,86 +120,118 @@ function Home({ onChoose }) {
   )
 }
 
+function TopBar({ screen, onBack, onSettings }) {
+  return (
+    <header className="topbar">
+      {screen === 'home' ? (
+        <span className="wordmark">Navya</span>
+      ) : (
+        <button type="button" onClick={onBack} className="icon-button" aria-label={`Back from ${SCREENS[screen]}`}>
+          <ArrowLeft className="w-6 h-6" aria-hidden="true" />
+        </button>
+      )}
+      {screen === 'home' ? (
+        <button type="button" onClick={onSettings} className="icon-button" aria-label="Open settings">
+          <SettingsIcon className="w-6 h-6" aria-hidden="true" />
+        </button>
+      ) : (
+        <span className="wordmark text-xl" aria-hidden="true">Navya</span>
+      )}
+    </header>
+  )
+}
+
 export default function App() {
-  const [screen, setScreen] = useState('home')
-  const [flash, setFlash] = useState(null)
-  const [needAccess, setNeedAccess] = useState(false)
+  const [screen, setScreen] = useState(() => (hasSeenWelcome() ? 'home' : 'welcome'))
+  const [theme, setTheme] = useState(loadTheme)
   const [serverInfo, setServerInfo] = useState(null)
-  const [announcement, setAnnouncement] = useState('Navya home')
+  const [flash, setFlash] = useState(null)
+  const [immersive, setImmersive] = useState(false)
+  const [announcement, setAnnouncement] = useState(SCREENS[screen])
 
   useEffect(() => {
     onFlash((level) => {
       setFlash(level)
       setTimeout(() => setFlash(null), level === 'urgent' ? 1000 : 500)
     })
-    getHealth().then((health) => {
-      setServerInfo(health || { ok: false })
-      if (health?.accessCodeRequired && !getAccessCode()) setNeedAccess(true)
-    })
+    getHealth().then((health) => setServerInfo(health || { ok: false }))
   }, [])
 
+  useEffect(() => {
+    let attempts = 0
+    const focusTitle = () => {
+      const title = document.querySelector('[data-screen-title]')
+      if (title) {
+        title.focus({ preventScroll: true })
+        return true
+      }
+      return false
+    }
+    if (focusTitle()) return undefined
+    const timer = setInterval(() => {
+      attempts += 1
+      if (focusTitle() || attempts > 20) clearInterval(timer)
+    }, 50)
+    return () => clearInterval(timer)
+  }, [screen, immersive])
+
   const goTo = (next) => {
+    setImmersive(false)
     setScreen(next)
-    setAnnouncement(`${SCREEN_NAMES[next]} opened`)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    setAnnouncement(`${SCREENS[next]} opened`)
+    window.scrollTo(0, 0)
   }
 
+  const finishWelcome = (code) => {
+    if (serverInfo?.accessCodeRequired) setAccessCode(code.trim())
+    markWelcomeSeen()
+    goTo('home')
+  }
+
+  const replayWelcome = () => {
+    resetWelcome()
+    goTo('welcome')
+  }
+
+  const needAccess = () => goTo('settings')
+
   const content = {
-    grocery: <GroceryMission onNeedAccess={() => setNeedAccess(true)} />,
-    place: <PlaceMission onNeedAccess={() => setNeedAccess(true)} />,
-    quick: <SnapshotAssist onNeedAccess={() => setNeedAccess(true)} />,
+    grocery: <GroceryMission onNeedAccess={needAccess} onImmersiveChange={setImmersive} />,
+    place: <PlaceMission onNeedAccess={needAccess} onImmersiveChange={setImmersive} />,
+    quick: <SnapshotAssist onNeedAccess={needAccess} />,
+    settings: <Settings theme={theme} onThemeChange={setTheme} onReplayWelcome={replayWelcome} />,
   }
 
   return (
-    <div className="min-h-screen bg-black text-white relative max-w-3xl mx-auto">
-      {flash && <div className={`fixed inset-0 z-40 pointer-events-none ${FLASH[flash]} opacity-50 animate-pulse`} aria-hidden="true" />}
-      <div className="sr-only" aria-live="assertive" aria-atomic="true">{announcement}</div>
-
-      <header className="glass-header min-h-24 px-4 py-4 md:px-6 border-b border-white/15 relative flex items-center justify-center">
-        {screen !== 'home' && (
-          <button
-            type="button"
-            onClick={() => goTo('home')}
-            className="absolute left-3 min-w-12 min-h-12 p-2 rounded-xl flex items-center justify-center border border-white/20"
-            aria-label={`Back to home from ${SCREEN_NAMES[screen]}`}
-          >
-            <ArrowLeft className="w-6 h-6" aria-hidden="true" />
-          </button>
-        )}
-        <div className="text-center px-14">
-          <p className="text-3xl md:text-4xl font-bold">Navya</p>
-          <p className="text-sm text-gray-300 mt-1">Your South African errand companion</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setNeedAccess(true)}
-          className="absolute right-3 min-w-12 min-h-12 p-2 rounded-xl flex items-center justify-center border border-white/20"
-          aria-label="Set server access code"
-        >
-          <KeyRound className="w-5 h-5" aria-hidden="true" />
-        </button>
-      </header>
-
-      {serverInfo && !serverInfo.ok && (
-        <div className="m-4 p-4 rounded-xl border-2 border-yellow-500 bg-yellow-500/10" role="alert">
-          Navya cannot reach its server. Check that the development server is running and try again.
-        </div>
+    <div className="app-shell" data-theme={theme}>
+      {flash && (
+        <div
+          className="fixed inset-0 z-50 pointer-events-none opacity-50"
+          style={{ background: flash === 'urgent' ? 'var(--danger)' : 'var(--accent)' }}
+          aria-hidden="true"
+        />
       )}
-      {serverInfo?.ok && !serverInfo.hasApiKey && (
-        <div className="m-4 p-4 rounded-xl border-2 border-yellow-500 bg-yellow-500/10" role="alert">
-          The server has no Gemini API key. Add GEMINI_API_KEY to the server environment and restart it.
-        </div>
+      <div className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</div>
+
+      {screen !== 'welcome' && !immersive && (
+        <TopBar screen={screen} onBack={() => goTo('home')} onSettings={() => goTo('settings')} />
       )}
 
-      <main className="p-4 md:p-6">
-        {screen === 'home' ? (
-          <Home onChoose={goTo} />
+      <main>
+        {screen === 'welcome' ? (
+          <Welcome
+            accessRequired={Boolean(serverInfo?.accessCodeRequired)}
+            checkingServer={serverInfo === null}
+            onDone={finishWelcome}
+          />
+        ) : screen === 'home' ? (
+          <Home serverInfo={serverInfo} onChoose={goTo} />
         ) : (
           <Suspense
             fallback={
-              <div className="py-20 flex items-center justify-center gap-3" role="status" aria-live="polite">
-                <Loader2 className="w-8 h-8 animate-spin" aria-hidden="true" />
-                <span className="text-lg">Loading {SCREEN_NAMES[screen]}</span>
+              <div className="screen flex items-center justify-center gap-3" role="status" aria-live="polite">
+                <Loader2 className="w-7 h-7 animate-spin" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                <span>Opening {SCREENS[screen]}</span>
               </div>
             }
           >
@@ -193,8 +239,6 @@ export default function App() {
           </Suspense>
         )}
       </main>
-
-      {needAccess && <AccessDialog onClose={() => setNeedAccess(false)} />}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Check, ListPlus, Mic, ShoppingBasket, Trash2 } from 'lucide-react'
+import { Mic, Plus, ShoppingBasket, X } from 'lucide-react'
 import LiveGuide from './LiveGuide'
 
 const LIST_KEY = 'navya_shopping_list'
@@ -36,24 +36,20 @@ function saveList(items) {
   }
 }
 
-function parseTypedItems(value) {
-  return value.split(/[\n,;]+/).map(cleanName).filter(Boolean)
-}
-
 function listSummary(items) {
   if (!items.length) return 'The shopping list is empty.'
   const remaining = items.filter((item) => !item.done).map((item) => item.name)
   const completed = items.filter((item) => item.done).map((item) => item.name)
-  const parts = [remaining.length ? `Still needed: ${remaining.join(', ')}.` : 'Everything on the list is ticked.']
-  if (completed.length) parts.push(`Already found: ${completed.join(', ')}.`)
-  return parts.join(' ')
+  const message = remaining.length ? `Still needed: ${remaining.join(', ')}.` : 'Everything is found.'
+  return completed.length ? `${message} Found: ${completed.join(', ')}.` : message
 }
 
-export default function GroceryMission({ onNeedAccess }) {
+export default function GroceryMission({ onNeedAccess, onImmersiveChange }) {
   const [items, setItems] = useState(loadList)
   const [draft, setDraft] = useState('')
   const [listening, setListening] = useState(false)
-  const [announcement, setAnnouncement] = useState('Shopping list ready')
+  const [sessionOpen, setSessionOpen] = useState(false)
+  const [announcement, setAnnouncement] = useState('Your list is ready')
   const itemsRef = useRef(items)
 
   const replaceItems = (next) => {
@@ -75,7 +71,7 @@ export default function GroceryMission({ onNeedAccess }) {
       additions.push({ id: itemId(name), name, done: false })
     }
     if (!additions.length) {
-      setAnnouncement('No new items were added')
+      setAnnouncement('No new items added')
       return 'No new items were added.'
     }
     replaceItems([...current, ...additions])
@@ -85,9 +81,9 @@ export default function GroceryMission({ onNeedAccess }) {
   }
 
   const addTyped = () => {
-    const names = parseTypedItems(draft)
+    const names = draft.split(/[\n,;]+/).map(cleanName).filter(Boolean)
     if (!names.length) {
-      setAnnouncement('Type at least one shopping item')
+      setAnnouncement('Type an item first')
       return
     }
     addNames(names)
@@ -97,29 +93,19 @@ export default function GroceryMission({ onNeedAccess }) {
   const speakItem = () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
     if (!SpeechRecognition) {
-      setAnnouncement('Voice list entry is not supported in this browser. Type the item instead.')
+      setAnnouncement('Voice entry is unavailable. Type the item instead.')
       return
     }
     const recognition = new SpeechRecognition()
     recognition.lang = 'en-ZA'
     recognition.interimResults = false
     recognition.maxAlternatives = 1
-    recognition.onresult = (event) => {
-      const name = cleanName(event.results[0][0].transcript)
-      if (name) addNames([name])
-    }
-    recognition.onerror = () => setAnnouncement('I could not hear that item. Please try again or type it.')
+    recognition.onresult = (event) => addNames([event.results[0][0].transcript])
+    recognition.onerror = () => setAnnouncement('I missed that item. Try again.')
     recognition.onend = () => setListening(false)
     setListening(true)
-    setAnnouncement('Listening for one shopping item')
+    setAnnouncement('Listening for one item')
     recognition.start()
-  }
-
-  const setDone = (id, done) => {
-    const next = itemsRef.current.map((item) => (item.id === id ? { ...item, done } : item))
-    replaceItems(next)
-    const changed = next.find((item) => item.id === id)
-    setAnnouncement(`${changed?.name || 'Item'} ${done ? 'ticked' : 'put back on the list'}`)
   }
 
   const removeItem = (id) => {
@@ -137,74 +123,87 @@ export default function GroceryMission({ onNeedAccess }) {
         const name = item.name.toLocaleLowerCase('en-ZA')
         return !item.done && (name === requested || name.includes(requested) || requested.includes(name))
       })
-      if (!match) return `I could not find ${requested} as an unchecked item. Read the list and ask the user to confirm.`
+      if (!match) return `I could not match ${requested} to the list.`
       replaceItems(itemsRef.current.map((item) => (item.id === match.id ? { ...item, done: true } : item)))
-      const message = `${match.name} ticked off the shopping list.`
+      const message = `${match.name} marked found.`
       setAnnouncement(message)
       return message
     }
     if (call.name === 'read_list') return listSummary(itemsRef.current)
-    return 'Unknown shopping-list tool.'
+    return 'Unknown shopping list action.'
+  }
+
+  const changeSession = (open) => {
+    setSessionOpen(open)
+    onImmersiveChange?.(open)
   }
 
   const context = ['Current shopping list:', ...items.map((item) => `- [${item.done ? 'done' : 'needed'}] ${item.name}`)].join('\n')
-  const remaining = items.filter((item) => !item.done).length
 
   return (
-    <div>
-      <section aria-labelledby="shopping-list-title" className="mb-8">
-        <div className="flex items-center gap-3 mb-2">
-          <ShoppingBasket className="w-7 h-7" aria-hidden="true" />
-          <h1 id="shopping-list-title" className="text-3xl font-bold">Grocery Run</h1>
-        </div>
-        <p className="text-gray-300 mb-5">Add your list before starting. Say one item at a time, or type several items separated by commas or new lines.</p>
-        <div className="sr-only" aria-live="assertive" aria-atomic="true">{announcement}</div>
+    <div className={sessionOpen ? '' : 'screen'}>
+      <div className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</div>
 
-        <label htmlFor="shopping-items" className="block font-semibold mb-2">Shopping items</label>
-        <textarea
-          id="shopping-items"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          rows="3"
-          placeholder="Milk, brown bread, apples"
-          className="w-full p-4 text-lg glass rounded-xl border border-white/30 outline-none focus:ring-4 focus:ring-blue-400 mb-3"
-        />
-        <div className="grid grid-cols-2 gap-3 mb-5">
-          <button type="button" onClick={speakItem} disabled={listening} className="min-h-14 glass-button rounded-xl border border-white/30 font-semibold flex items-center justify-center gap-2 disabled:opacity-60">
-            <Mic className="w-5 h-5" aria-hidden="true" /> {listening ? 'Listening' : 'Speak one item'}
-          </button>
-          <button type="button" onClick={addTyped} className="min-h-14 glass-button rounded-xl border border-white/30 font-semibold flex items-center justify-center gap-2">
-            <ListPlus className="w-5 h-5" aria-hidden="true" /> Add items
-          </button>
-        </div>
+      {!sessionOpen && (
+        <section aria-labelledby="grocery-title">
+          <ShoppingBasket className="mission-icon mb-4" aria-hidden="true" />
+          <h1 id="grocery-title" data-screen-title tabIndex="-1" className="mb-3">Your list</h1>
+          <p className="muted mb-7">Add what you need. Start with any list.</p>
 
-        <div className="glass rounded-xl border border-white/20 p-4" aria-labelledby="current-list-title">
-          <div className="flex items-center justify-between gap-3 mb-3">
-            <h2 id="current-list-title" className="text-xl font-bold">Your list</h2>
-            <span className="text-sm text-gray-300" aria-live="polite">{remaining} remaining</span>
+          <button type="button" onClick={speakItem} disabled={listening} className="primary-button w-full min-h-20 mb-6">
+            <Mic className="w-7 h-7" aria-hidden="true" />
+            {listening ? 'Listening…' : 'Add by voice'}
+          </button>
+
+          <div className="flex flex-col sm:flex-row gap-3 mb-7">
+            <label htmlFor="grocery-item" className="sr-only">Shopping item</label>
+            <input
+              id="grocery-item"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => event.key === 'Enter' && addTyped()}
+              placeholder="Type an item"
+              className="field min-w-0 flex-1"
+            />
+            <button type="button" onClick={addTyped} className="secondary-button sm:min-w-28">
+              <Plus className="w-6 h-6" aria-hidden="true" /> Add
+            </button>
           </div>
-          {items.length === 0 ? (
-            <p className="text-gray-300">Your list is empty. You can still start and ask Navya to add items.</p>
-          ) : (
-            <ul className="space-y-2">
+
+          <h2 className="text-xl mb-3">Shopping list</h2>
+          {items.length ? (
+            <ul className="space-y-3" aria-label="Tap an item to remove it">
               {items.map((item) => (
-                <li key={item.id} className="flex items-center gap-3 min-h-14 rounded-lg border border-white/10 px-3">
-                  <label className="flex flex-1 items-center gap-3 min-h-14 cursor-pointer">
-                    <input type="checkbox" checked={item.done} onChange={(event) => setDone(item.id, event.target.checked)} className="h-6 w-6 shrink-0" />
-                    <span className={item.done ? 'line-through text-gray-400' : 'text-white'}>{item.name}</span>
-                    {item.done && <Check className="w-5 h-5 text-green-400" aria-hidden="true" />}
-                  </label>
-                  <button type="button" onClick={() => removeItem(item.id)} className="min-w-12 min-h-12 flex items-center justify-center rounded-lg" aria-label={`Remove ${item.name}`}>
-                    <Trash2 className="w-5 h-5" aria-hidden="true" />
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => removeItem(item.id)}
+                    className="surface w-full min-h-16 px-5 py-4 flex items-center justify-between gap-4 text-left"
+                    aria-label={`Remove ${item.name}`}
+                  >
+                    <span className={item.done ? 'line-through muted' : ''}>{item.name}</span>
+                    <span className="flex items-center gap-2 muted text-base">
+                      {item.done ? 'Found' : 'Remove'} <X className="w-5 h-5" aria-hidden="true" />
+                    </span>
                   </button>
                 </li>
               ))}
             </ul>
+          ) : (
+            <p className="muted">Your list is empty.</p>
           )}
-        </div>
-      </section>
+        </section>
+      )}
 
-      <LiveGuide mission="grocery" context={context} title="Live grocery guidance" onNeedAccess={onNeedAccess} onToolCall={handleToolCall} />
+      <LiveGuide
+        mission="grocery"
+        context={context}
+        startLabel="Start shopping"
+        onNeedAccess={onNeedAccess}
+        onToolCall={handleToolCall}
+        onSessionChange={changeSession}
+        shoppingItems={items}
+      />
     </div>
   )
 }

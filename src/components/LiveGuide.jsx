@@ -1,48 +1,39 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Radio,
-  Square,
+  Footprints,
+  List,
+  MapPin,
   Mic,
   MicOff,
-  SwitchCamera,
-  Eye,
-  Footprints,
-  Loader2,
   ShoppingBasket,
-  Hand,
-  Tags,
-  CalendarClock,
-  Signpost,
-  ScanText,
-  ShieldQuestion,
-  MapPin,
+  Square,
+  SwitchCamera,
+  X,
 } from 'lucide-react'
 import { LiveAgent } from '../lib/liveAgent'
 import { MicStream, PcmPlayer } from '../lib/audio'
 import { openCamera, closeCamera, captureJpeg } from '../lib/camera'
 import { alertUser } from '../lib/feedback'
-import { loadLowData, saveLowData } from '../lib/preferences'
+import { loadLowData, saveLastSessionBytes } from '../lib/preferences'
 
-const GROCERY_QUICK = [
-  { icon: ShoppingBasket, label: 'Next item', text: 'What is the next unchecked item, and can you see where I should start looking?' },
-  { icon: Hand, label: 'Hand guide', text: 'Start hand guide mode for the item we just identified. Use very short repeated cues.' },
-  { icon: Tags, label: 'Read price', text: 'Read the exact price tag, including normal, loyalty, multi-buy, and per-kilogram prices.' },
-  { icon: CalendarClock, label: 'Read date', text: 'Read the expiry, use-by, or best-before date on the product.' },
-]
+const QUICK_ACTIONS = {
+  grocery: [
+    { label: "What's this?", text: 'Identify the exact product I am pointing at.' },
+    { label: 'Read price', text: 'Read the exact shelf price and every offer condition.' },
+    { label: 'Read date', text: 'Read the expiry, use-by, or best-before date.' },
+  ],
+  place: [
+    { label: 'What signs do you see?', text: 'Read the useful signs and level numbers around me.' },
+    { label: 'Where now?', text: 'Use visible landmarks to tell me the next step.' },
+    { label: 'Am I there?', text: 'Read the visible sign and confirm whether this is my destination.' },
+  ],
+}
 
-const PLACE_QUICK = [
-  { icon: ScanText, label: 'Scan signs', text: 'Read the signs and level numbers around me, then tell me which one helps our route.' },
-  { icon: Signpost, label: 'Where am I?', text: 'Use visible landmarks and signs to work out where I am inside the venue.' },
-  { icon: ShieldQuestion, label: 'Find help', text: 'Help me find security or an information desk and tell me the exact question to ask.' },
-  { icon: MapPin, label: 'Confirm place', text: 'Check the visible sign and confirm whether I have reached my destination.' },
-]
-
-const STATUS_LABEL = {
-  idle: 'Not connected',
+const STATUS_LABELS = {
   connecting: 'Connecting',
   reconnecting: 'Reconnecting',
-  live: 'Live guidance active',
-  error: 'Disconnected',
+  live: 'Live',
+  error: 'Connection lost',
 }
 
 function base64ByteLength(value) {
@@ -51,45 +42,70 @@ function base64ByteLength(value) {
   return Math.max(0, Math.floor((value.length * 3) / 4) - padding)
 }
 
-export default function LiveGuide({ mission, context, title, onNeedAccess, onToolCall }) {
+export default function LiveGuide({
+  mission,
+  context,
+  startLabel,
+  onNeedAccess,
+  onToolCall,
+  onSessionChange,
+  shoppingItems = [],
+}) {
+  const titleRef = useRef(null)
   const videoRef = useRef(null)
   const agentRef = useRef(null)
   const micRef = useRef(null)
   const playerRef = useRef(null)
   const frameTimer = useRef(null)
+  const dataTimer = useRef(null)
   const turnRef = useRef({ user: null, agent: null })
-  const logEndRef = useRef(null)
+  const latestRef = useRef('')
   const bytesRef = useRef(0)
+  const lineCounter = useRef(0)
   const immediateFrameBlocked = useRef(false)
 
-  const [status, setStatus] = useState('idle')
-  const [announcement, setAnnouncement] = useState('Ready to start')
+  const [sessionOpen, setSessionOpen] = useState(false)
+  const [status, setStatus] = useState('connecting')
+  const [announcement, setAnnouncement] = useState('Ready')
+  const [hazard, setHazard] = useState('')
   const [error, setError] = useState('')
   const [facing, setFacing] = useState('environment')
   const [muted, setMuted] = useState(false)
   const [watch, setWatch] = useState(false)
-  const [lowData, setLowData] = useState(loadLowData)
   const [speaking, setSpeaking] = useState(false)
+  const [latestSentence, setLatestSentence] = useState('I’m ready when you are.')
   const [log, setLog] = useState([])
-  const [seconds, setSeconds] = useState(0)
-  const [sentBytes, setSentBytes] = useState(0)
+  const [showList, setShowList] = useState(false)
+  const [cameraExpanded, setCameraExpanded] = useState(false)
 
+  const lowData = loadLowData()
   const active = status === 'live' || status === 'connecting' || status === 'reconnecting'
-  const quickActions = mission === 'grocery' ? GROCERY_QUICK : PLACE_QUICK
+  const missionName = mission === 'grocery' ? 'Grocery Run' : 'Find a Place'
+  const MissionIcon = mission === 'grocery' ? ShoppingBasket : MapPin
+
+  useEffect(() => {
+    if (!sessionOpen) return
+    titleRef.current?.focus({ preventScroll: true })
+  }, [sessionOpen])
 
   const appendLine = (who, chunk) => {
-    setLog((previous) => {
-      const id = turnRef.current[who]
-      if (id && previous.length && previous[previous.length - 1].id === id) {
-        const copy = previous.slice()
-        copy[copy.length - 1] = { ...copy[copy.length - 1], text: copy[copy.length - 1].text + chunk }
-        return copy
-      }
-      const newId = `${who}-${Date.now()}-${Math.random()}`
-      turnRef.current[who] = newId
+    const currentId = turnRef.current[who]
+    if (currentId) {
+      setLog((previous) =>
+        previous.map((line) => (line.id === currentId ? { ...line, text: line.text + chunk } : line)),
+      )
+    } else {
+      lineCounter.current += 1
+      const id = `${who}-${lineCounter.current}`
+      turnRef.current[who] = id
       turnRef.current[who === 'user' ? 'agent' : 'user'] = null
-      return [...previous.slice(-60), { id: newId, who, text: chunk.trimStart() }]
-    })
+      setLog((previous) => [...previous.slice(-59), { id, who, text: chunk.trimStart() }])
+    }
+
+    if (who === 'agent') {
+      latestRef.current = currentId ? latestRef.current + chunk : chunk.trimStart()
+      setLatestSentence(latestRef.current.slice(-240))
+    }
   }
 
   const addSentBytes = (amount) => {
@@ -105,51 +121,50 @@ export default function LiveGuide({ mission, context, title, onNeedAccess, onToo
         immediateFrameBlocked.current = false
       }, 750)
     }
-    const maxSize = lowData ? 512 : 768
-    const quality = lowData ? 0.62 : 0.7
-    const frame = captureJpeg(videoRef.current, maxSize, quality)
+    const frame = captureJpeg(videoRef.current, lowData ? 512 : 768, lowData ? 0.62 : 0.7)
     if (!frame) return
     agentRef.current.sendVideoFrame(frame)
     addSentBytes(base64ByteLength(frame))
   }
 
-  const startFrames = () => {
+  const releaseConnection = () => {
     clearInterval(frameTimer.current)
-    frameTimer.current = setInterval(() => sendFrame(false), lowData ? 3000 : 1000)
-  }
-
-  useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [log])
-
-  useEffect(() => {
-    if (status !== 'live') return
-    const timer = setInterval(() => {
-      setSeconds((value) => value + 1)
-      setSentBytes(bytesRef.current)
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [status])
-
-  const teardown = () => {
-    clearInterval(frameTimer.current)
+    clearInterval(dataTimer.current)
     const agent = agentRef.current
     agentRef.current = null
     micRef.current?.stop()
-    agent?.close()
     playerRef.current?.close()
     closeCamera(videoRef.current)
     micRef.current = playerRef.current = null
+    try {
+      agent?.close()
+    } catch {
+      /* already closed */
+    }
+    saveLastSessionBytes(bytesRef.current)
     setSpeaking(false)
-    setSentBytes(bytesRef.current)
+  }
+
+  const startFrames = () => {
+    clearInterval(frameTimer.current)
+    frameTimer.current = setInterval(() => sendFrame(false), lowData ? 3000 : 1000)
+    clearInterval(dataTimer.current)
+    dataTimer.current = setInterval(() => saveLastSessionBytes(bytesRef.current), 2000)
   }
 
   const start = async () => {
+    setSessionOpen(true)
+    onSessionChange?.(true)
+    setStatus('connecting')
     setError('')
-    setSeconds(0)
+    setHazard('')
+    setAnnouncement('Connecting to Navya')
+    setLatestSentence('Connecting…')
+    setLog([])
+    latestRef.current = ''
+    turnRef.current = { user: null, agent: null }
     bytesRef.current = 0
-    setSentBytes(0)
-    setAnnouncement('Starting camera and live guidance')
+
     try {
       playerRef.current = new PcmPlayer(24000)
       playerRef.current.onSpeakingChange = setSpeaking
@@ -158,14 +173,14 @@ export default function LiveGuide({ mission, context, title, onNeedAccess, onToo
 
       agentRef.current = new LiveAgent('guide', {
         onStatus: (nextStatus, detail) => {
-          if (nextStatus === 'error') teardown()
+          if (nextStatus === 'idle' && sessionOpen) return
           setStatus(nextStatus)
-          setAnnouncement(detail || STATUS_LABEL[nextStatus] || nextStatus)
+          setAnnouncement(detail || STATUS_LABELS[nextStatus] || nextStatus)
           if (detail) setError(detail)
         },
         onError: (message) => {
           setError(message)
-          setAnnouncement(`Error: ${message}`)
+          setAnnouncement(`Navya says: ${message}`)
         },
         onAudio: (data, mime) => playerRef.current?.play(data, mime),
         onInterrupted: () => playerRef.current?.interrupt(),
@@ -178,23 +193,25 @@ export default function LiveGuide({ mission, context, title, onNeedAccess, onToo
         onText: (text) => appendLine('agent', text),
         onTurnComplete: () => {
           turnRef.current = { user: null, agent: null }
+          latestRef.current = ''
         },
         onToolCall: async (call) => {
           if (call.name === 'alert_user') {
+            const message = call.args?.message || 'Please stop and check your surroundings.'
             alertUser(call.args?.level || 'caution')
-            setAnnouncement(call.args?.message || 'Navya sent an alert')
+            setHazard(message)
             return 'Alert shown to the user.'
           }
           if (onToolCall) {
             const result = await onToolCall(call)
-            setAnnouncement(typeof result === 'string' ? result : 'Shopping list updated')
+            setAnnouncement(typeof result === 'string' ? result : 'List updated')
             return result
           }
-          return 'That tool is not available in this mission.'
+          return 'That tool is unavailable.'
         },
       })
-      await agentRef.current.connect({ mission, context, watch, lowData })
 
+      await agentRef.current.connect({ mission, context, watch, lowData })
       micRef.current = new MicStream()
       await micRef.current.start((audio) => {
         agentRef.current?.sendAudio(audio)
@@ -206,37 +223,53 @@ export default function LiveGuide({ mission, context, title, onNeedAccess, onToo
 
       const opening =
         mission === 'grocery'
-          ? 'We are starting the grocery run. Read my list, then help me with the first unchecked item.'
-          : 'We are starting the place-finding mission. Use the brief as uncertain orientation, then verify the route from visible signs.'
+          ? 'Start my grocery run. Help with the first unchecked item.'
+          : 'Start guiding me. Verify the brief using visible signs.'
       agentRef.current.sendText(opening)
       addSentBytes(new TextEncoder().encode(opening).byteLength)
     } catch (err) {
       console.error(err)
       if (err?.status === 401) onNeedAccess?.()
-      const message = err?.message || 'Could not start live guidance'
+      const message = err?.message || 'Navya could not start. Try again.'
+      releaseConnection()
       setError(message)
-      setAnnouncement(`Could not start: ${message}`)
-      teardown()
       setStatus('error')
+      setLatestSentence('Navya could not connect.')
+      setAnnouncement(message)
     }
   }
 
-  const stop = () => {
-    teardown()
-    setStatus('idle')
-    setAnnouncement('Live guidance ended')
+  const endSession = () => {
+    releaseConnection()
+    setSessionOpen(false)
+    setShowList(false)
+    setCameraExpanded(false)
+    onSessionChange?.(false)
   }
 
-  useEffect(() => () => stop(), []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(
+    () => () => {
+      clearInterval(frameTimer.current)
+      clearInterval(dataTimer.current)
+      micRef.current?.stop()
+      playerRef.current?.close()
+      closeCamera(videoRef.current)
+      try {
+        agentRef.current?.close()
+      } catch {
+        /* already closed */
+      }
+      saveLastSessionBytes(bytesRef.current)
+    },
+    [],
+  )
 
   const flipCamera = async () => {
     const next = facing === 'user' ? 'environment' : 'user'
     setFacing(next)
-    if (videoRef.current?.srcObject) {
-      closeCamera(videoRef.current)
-      await openCamera(videoRef.current, next).catch((err) => setError(err.message))
-      sendFrame(true)
-    }
+    closeCamera(videoRef.current)
+    await openCamera(videoRef.current, next).catch((err) => setError(err.message))
+    sendFrame(true)
   }
 
   const toggleMute = () => {
@@ -259,13 +292,6 @@ export default function LiveGuide({ mission, context, title, onNeedAccess, onToo
     }
   }
 
-  const toggleLowData = () => {
-    const next = !lowData
-    setLowData(next)
-    saveLowData(next)
-    setAnnouncement(next ? 'Low data mode on' : 'Low data mode off')
-  }
-
   const ask = (text) => {
     playerRef.current?.interrupt()
     appendLine('user', text)
@@ -275,170 +301,155 @@ export default function LiveGuide({ mission, context, title, onNeedAccess, onToo
     sendFrame(true)
   }
 
-  const minutes = String(Math.floor(seconds / 60)).padStart(2, '0')
-  const remainingSeconds = String(seconds % 60).padStart(2, '0')
-  const megabytes = (sentBytes / 1_000_000).toFixed(2)
+  if (!sessionOpen) {
+    return (
+      <div className="sticky-action">
+        <button type="button" onClick={start} className="primary-button w-full">
+          {startLabel}
+        </button>
+      </div>
+    )
+  }
 
   return (
-    <section aria-labelledby="live-guide-title">
-      <h2 id="live-guide-title" className="text-2xl font-bold mb-2">{title}</h2>
-      <p className="text-gray-300 mb-4">
-        Navya uses your camera and microphone to guide this errand in real time.
-      </p>
-      <div className="sr-only" aria-live="assertive" aria-atomic="true">{announcement}</div>
+    <section className="screen-wide flex min-h-dvh flex-col" aria-labelledby="live-title">
+      <div className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</div>
+      <div className="sr-only" aria-live="assertive" aria-atomic="true">{hazard}</div>
 
-      <label className={`mb-4 flex items-start gap-3 rounded-xl border p-4 min-h-14 ${active ? 'border-white/10 opacity-70' : 'border-white/25 glass'}`}>
-        <input
-          type="checkbox"
-          checked={lowData}
-          onChange={toggleLowData}
-          disabled={active}
-          className="mt-0.5 h-6 w-6 shrink-0"
-          aria-describedby="low-data-help"
-        />
-        <span>
-          <span className="block font-semibold">Low data mode</span>
-          <span id="low-data-help" className="block text-sm text-gray-400">
-            Sends a smaller camera frame every 3 seconds instead of every second. Change this before starting.
-          </span>
-        </span>
-      </label>
-
-      <div className="mb-4 relative bg-black rounded-2xl overflow-hidden aspect-[3/4] sm:aspect-video max-h-[60vh] border border-white/15">
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          aria-label="Live camera preview"
-          className="w-full h-full object-cover"
-          style={{ transform: facing === 'user' ? 'scaleX(-1)' : 'none' }}
-        />
-        {!active && (
-          <div className="absolute inset-0 flex items-center justify-center glass" aria-hidden="true">
-            <Eye className="w-14 h-14 opacity-60" />
+      <header className="flex items-start justify-between gap-4 pr-24">
+        <div className="min-w-0">
+          <MissionIcon className="w-7 h-7 mb-2" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+          <h1 id="live-title" ref={titleRef} tabIndex="-1" className="text-3xl mb-3">{missionName}</h1>
+          <div className="status-pill" role="status" aria-live="polite">
+            <span className="status-dot" aria-hidden="true" />
+            {STATUS_LABELS[status] || 'Connecting'}
           </div>
-        )}
-
-        <div className="absolute top-3 left-3 glass-badge px-3 py-2 rounded-full text-sm font-bold flex items-center gap-2 border border-white/30" role="status" aria-live="polite">
-          {status === 'live' ? (
-            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" aria-hidden="true" />
-          ) : active ? (
-            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-          ) : null}
-          <span>{STATUS_LABEL[status]}</span>
-          {status === 'live' && <span className="text-gray-300 font-normal">{minutes}:{remainingSeconds}</span>}
         </div>
+      </header>
 
-        {speaking && (
-          <div className="absolute bottom-3 left-3 glass-badge px-3 py-2 rounded-full text-sm font-bold border border-white/30" role="status">
-            Navya is speaking
-          </div>
-        )}
-
+      <div className={`live-camera ${cameraExpanded ? 'expanded' : ''}`}>
+        <button
+          type="button"
+          onClick={() => setCameraExpanded((value) => !value)}
+          className="live-camera-preview"
+          aria-label={cameraExpanded ? 'Close large camera view' : 'Enlarge camera view'}
+        >
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            aria-hidden="true"
+            style={{ transform: facing === 'user' ? 'scaleX(-1)' : 'none' }}
+          />
+        </button>
         <button
           type="button"
           onClick={flipCamera}
-          className="absolute top-3 right-3 glass p-3 min-w-12 min-h-12 rounded-full border border-white/40"
+          className="icon-button absolute -bottom-16 right-0"
           aria-label={`Switch to ${facing === 'user' ? 'back' : 'front'} camera`}
         >
           <SwitchCamera className="w-6 h-6" aria-hidden="true" />
         </button>
       </div>
 
-      {!active ? (
-        <button
-          type="button"
-          onClick={start}
-          className="w-full bg-white text-black py-5 min-h-16 rounded-xl font-bold text-xl mb-4 flex items-center justify-center gap-3 focus:outline-none focus:ring-4 focus:ring-blue-400"
-        >
-          <Radio className="w-7 h-7" aria-hidden="true" />
-          <span>Start {mission === 'grocery' ? 'Grocery Run' : 'Live Guidance'}</span>
-        </button>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-3 mb-3">
-            <button
-              type="button"
-              onClick={toggleMute}
-              aria-pressed={muted}
-              className={`min-h-14 rounded-xl font-semibold flex items-center justify-center gap-2 border ${muted ? 'border-yellow-400 glass-active' : 'border-white/30 glass-button'}`}
-            >
-              {muted ? <MicOff className="w-5 h-5" aria-hidden="true" /> : <Mic className="w-5 h-5" aria-hidden="true" />}
-              <span>{muted ? 'Mic muted' : 'Mic on'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={toggleWatch}
-              aria-pressed={watch}
-              disabled={status !== 'live'}
-              className={`min-h-14 rounded-xl font-semibold flex items-center justify-center gap-2 border disabled:opacity-50 ${watch ? 'border-green-400 glass-active' : 'border-white/30 glass-button'}`}
-            >
-              <Footprints className="w-5 h-5" aria-hidden="true" />
-              <span>{watch ? 'Watch mode on' : 'Watch mode'}</span>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 mb-3" aria-label="Quick requests">
-            {quickActions.map(({ icon: Icon, label, text }) => (
-              <button
-                type="button"
-                key={label}
-                onClick={() => ask(text)}
-                disabled={status !== 'live'}
-                className="min-h-16 p-3 rounded-xl text-sm font-semibold glass border border-white/25 flex items-center justify-center gap-2 disabled:opacity-50"
-                aria-label={`${label}. Sends a fresh camera frame.`}
-              >
-                <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={stop}
-            className="w-full glass-button py-4 min-h-14 rounded-xl font-bold mb-4 border-2 border-red-500 flex items-center justify-center gap-2"
-          >
-            <Square className="w-5 h-5" aria-hidden="true" />
-            <span>End session</span>
-          </button>
-        </>
-      )}
-
-      <p className="mb-4 text-sm text-gray-300" aria-live="polite">
-        About {megabytes} MB sent this session. {lowData ? 'Low data mode is on.' : 'Standard data mode is on.'}
-      </p>
+      <div className="flex flex-1 flex-col items-center justify-center text-center py-10 px-2">
+        <div className={`voice-orb ${speaking ? 'speaking' : ''}`} aria-hidden="true" />
+        <p className="mt-8 mb-2 font-bold text-xl">{speaking ? 'Navya is speaking' : active ? 'Listening' : 'Paused'}</p>
+        <p className="text-2xl font-bold leading-snug max-w-xl mb-0" aria-live="polite">{latestSentence}</p>
+      </div>
 
       {error && (
-        <div className="mb-4 p-4 rounded-xl border-2 border-red-500 bg-red-500/10" role="alert">
+        <div className="notice-banner error-banner !w-full !mx-0" role="alert" aria-live="assertive">
           {error}
+          <button type="button" onClick={start} className="secondary-button w-full mt-4">Try again</button>
         </div>
       )}
 
-      {watch && status === 'live' && (
-        <p className="mb-3 text-sm text-gray-300">
-          Watch mode is on. Navya stays quiet until a useful change or hazard appears.
-        </p>
-      )}
+      <div className="flex flex-wrap justify-center gap-3 mb-4" aria-label="Quick actions">
+        {QUICK_ACTIONS[mission].map((action) => (
+          <button
+            type="button"
+            key={action.label}
+            onClick={() => ask(action.text)}
+            disabled={status !== 'live'}
+            className="chip"
+          >
+            {action.label}
+          </button>
+        ))}
+        {mission === 'grocery' && (
+          <button type="button" onClick={() => setShowList(true)} className="chip flex items-center gap-2">
+            <List className="w-5 h-5" aria-hidden="true" /> List
+          </button>
+        )}
+      </div>
 
       {log.length > 0 && (
-        <div className="glass p-4 rounded-xl border border-white/15 max-h-72 overflow-y-auto" aria-label="Conversation transcript">
-          <div className="space-y-3">
+        <details className="surface px-4 mb-4">
+          <summary>Conversation</summary>
+          <div className="max-h-64 overflow-y-auto pb-4 space-y-3">
             {log.map((line) => (
-              <p key={line.id} className={`leading-relaxed ${line.who === 'user' ? 'text-gray-300' : 'text-white'}`}>
-                <span className="font-bold">{line.who === 'user' ? 'You: ' : 'Navya: '}</span>
-                {line.text}
+              <p key={line.id} className="mb-0">
+                <strong>{line.who === 'user' ? 'You: ' : 'Navya: '}</strong>{line.text}
               </p>
             ))}
-            <div ref={logEndRef} />
           </div>
-        </div>
+        </details>
       )}
 
-      <p className="mt-4 text-sm text-gray-400">
-        Navya is an aid. Keep using your cane or guide dog, and ask a person for help when needed. Navya cannot decide when a road is safe to cross.
-      </p>
+      <div className="sticky-action">
+        <label className="flex min-h-14 items-center justify-center gap-3 mb-3">
+          <Footprints className="w-5 h-5" aria-hidden="true" />
+          <span className="font-bold">Watch mode</span>
+          <input
+            type="checkbox"
+            checked={watch}
+            onChange={toggleWatch}
+            disabled={status !== 'live'}
+            className="h-7 w-7"
+          />
+        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <button type="button" onClick={toggleMute} className="secondary-button" aria-pressed={muted}>
+            {muted ? <MicOff className="w-6 h-6" aria-hidden="true" /> : <Mic className="w-6 h-6" aria-hidden="true" />}
+            {muted ? 'Unmute' : 'Mute'}
+          </button>
+          <button type="button" onClick={endSession} className="danger-button">
+            <Square className="w-6 h-6" aria-hidden="true" /> End
+          </button>
+        </div>
+      </div>
+
+      {showList && (
+        <div className="sheet-backdrop" role="presentation" onMouseDown={() => setShowList(false)}>
+          <section
+            className="bottom-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="live-list-title"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <h2 id="live-list-title" className="text-2xl mb-0">Shopping list</h2>
+              <button type="button" onClick={() => setShowList(false)} className="icon-button" aria-label="Close shopping list">
+                <X className="w-6 h-6" aria-hidden="true" />
+              </button>
+            </div>
+            {shoppingItems.length ? (
+              <ul className="space-y-3">
+                {shoppingItems.map((item) => (
+                  <li key={item.id} className="surface p-4 text-lg">
+                    {item.name} <span className="muted">{item.done ? 'Found' : 'Still needed'}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">Your list is empty.</p>
+            )}
+          </section>
+        </div>
+      )}
     </section>
   )
 }
